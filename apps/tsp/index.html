@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salesman — simulated annealing</title>
+<meta name="description" content="Find a short route through every city. Simulated annealing heats the tour up, lets it make bad moves, then cools it into a near-perfect loop.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 1; max-height: 620px; display: block; margin: 0 auto; border-radius: var(--radius-sm); background: var(--surface-0); cursor: copy; touch-action: none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .legend { display:flex; gap:14px; font-size:12px; color: var(--text-secondary); }
+  .legend i { display:inline-block; width:14px; height:3px; border-radius:2px; margin-right:5px; vertical-align:3px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Algorithms · optimisation</div>
+    <h1>Salesman</h1>
+    <p class="lede">Visit every city once and come home by the shortest road. There are more possible routes than atoms in the universe, so the trick is to borrow from metalwork: heat the route up, then cool it slowly.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="btn-row" style="margin-bottom:12px; align-items:center"><div class="chips" id="layouts"></div></div>
+      <canvas id="cv" aria-label="Cities and the current route; click to add a city"></canvas>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="go">▶ Anneal</button>
+        <button class="btn" id="greedy">Greedy only</button>
+        <span style="flex:1"></span>
+        <span class="hint">Click the map to add a city.</span>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Route length</h2></header>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>current</span><span><i style="background:var(--series-2)"></i>best so far</span></div>
+        <div id="chart" style="margin-top:6px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>How it works</h2></header>
+        <div class="eq">move: reverse part of the route
+accept if shorter, or with
+  P = exp(−Δ / T)
+T ← 0.99997 · T</div>
+        <p class="note">Hot: bad moves are often accepted, so the route can escape dead ends. Cold: only improvements pass. “Greedy only” never accepts a worse move and gets stuck sooner. Method: <a href="https://doi.org/10.1126/science.220.4598.671">Kirkpatrick, Gelatt &amp; Vecchi, Science 1983</a>. On the circle the best route is known, and the stats show how close the search gets.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Runs tsp.mjs annealing in chunks per frame; draws the current route and records current/best length for the chart.
+// - Greedy mode = the same search at T ≈ 0, for a fair comparison on the same cities.
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, scaleLog, linePath, onResize } from '../../assets/viz.mjs';
+import { cities, create, step, length, circleOptimum } from './tsp.mjs';
+
+mountChrome('Salesman');
+const $ = (id) => document.getElementById(id);
+let layout = 'random', n = 80, seed = 4, pts, S, running = false, perFrame = 600, hist = [], t0 = 0.1;
+const cv = $('cv'), ctx = cv.getContext('2d');
+const st = stats($('st'), [{ key: 'len', label: 'Best length' }, { key: 'gap', label: 'vs optimum' }, { key: 'T', label: 'Temperature' }, { key: 'it', label: 'Moves tried' }]);
+
+const chips = [['random', 'Random'], ['clusters', 'Clusters'], ['circle', 'Circle']].map(([k, t]) => { const b = h('button', { class: 'chip', text: t, onclick: () => { layout = k; seed++; load(); } }); $('layouts').append(b); b.dataset.k = k; return b; });
+slider($('ctl'), { label: 'Cities', min: 10, max: 300, step: 10, value: n, onInput: (v) => { n = v; load(); } });
+slider($('ctl'), { label: 'Search speed', min: 100, max: 10000, step: 100, value: perFrame, fmt: (v) => (v / 1000).toFixed(1) + 'k moves/frame', onInput: (v) => { perFrame = v; } });
+
+function load(keep) {
+  if (!keep) pts = cities(n, layout, seed);
+  start(t0); running = false; $('go').textContent = '▶ Anneal';
+  chips.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.k === layout)));
+}
+function start(T) { S = create(pts, { t0: T, cooling: 0.99997, seed }); hist = [[0, S.len, S.bestLen]]; }
+
+let W = 0;
+new ResizeObserver(() => { const r = cv.getBoundingClientRect(); const d = window.devicePixelRatio || 1; W = cv.width = cv.height = Math.round(r.width * d); }).observe(cv);
+function draw() {
+  if (!W) return;
+  const m = W * 0.03, s = W - 2 * m, P = (p) => [m + p[0] * s, m + p[1] * s], dpr = W / cv.getBoundingClientRect().width;
+  ctx.fillStyle = cssVar('--surface-0'); ctx.fillRect(0, 0, W, W);
+  ctx.strokeStyle = cssVar('--series-1'); ctx.lineWidth = 2 * dpr; ctx.lineJoin = 'round';
+  ctx.beginPath(); S.tour.forEach((c, i) => { const [x, y] = P(pts[c]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = cssVar('--text-primary');
+  for (const p of pts) { const [x, y] = P(p); ctx.beginPath(); ctx.arc(x, y, 3.2 * dpr, 0, 7); ctx.fill(); }
+}
+
+let cw = 0;
+function drawChart() {
+  if (!cw) return;
+  const box = $('chart'); box.textContent = '';
+  const { svg, plot } = newChart(cw, 130, { t: 8, r: 8, b: 22, l: 40 });
+  const xmax = Math.max(1e5, hist.at(-1)[0]), ymax = Math.max(...hist.map((r) => r[1])) * 1.05, ymin = Math.min(...hist.map((r) => r[2])) * 0.95;
+  const x = scaleLinear(0, xmax, plot.x0, plot.x1), y = scaleLog(ymin, ymax, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0, xmax], xFmt: (v) => (v / 1000).toFixed(0) + 'k', yTicks: [ymin, ymax].map((v) => +v.toFixed(1)) });
+  svg.append(el('text', { x: plot.x1, y: plot.y0 + 10, 'text-anchor': 'end', 'font-size': 11, fill: cssVar('--text-faint') }, ['log scale']));
+  svg.append(el('path', { d: linePath(hist.map((r) => [x(r[0]), y(r[1])])), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+  svg.append(el('path', { d: linePath(hist.map((r) => [x(r[0]), y(r[2])])), stroke: cssVar('--series-2'), 'stroke-width': 2, fill: 'none' }));
+  box.append(svg);
+}
+onResize($('chart'), (w) => { cw = w; drawChart(); });
+
+let tick = 0;
+function frame() {
+  if (running) {
+    step(S, perFrame);
+    hist.push([S.iter, S.len, S.bestLen]); if (hist.length > 600) hist = hist.filter((_, i) => i % 2 === 0);
+    if (S.T < 2e-5 && S.iter > 50000) { S.tour = S.best.slice(); S.len = S.bestLen; running = false; $('go').textContent = '↻ Again'; drawChart(); }
+  }
+  draw();
+  if (++tick % 5 === 0) drawChart();
+  const opt = layout === 'circle' && pts.length === n ? circleOptimum(n) : null;
+  st.set('len', S.bestLen.toFixed(3));
+  st.set('gap', opt ? `+${((S.bestLen / opt - 1) * 100).toFixed(2)}%` : 'unknown');
+  st.set('T', S.T < 1e-4 ? S.T.toExponential(0) : S.T.toFixed(4));
+  st.set('it', S.iter.toLocaleString());
+  requestAnimationFrame(frame);
+}
+
+$('go').onclick = () => {
+  if (running) { running = false; $('go').textContent = '▶ Anneal'; return; }
+  if (S.iter > 0) start(t0);
+  running = true; $('go').textContent = '❚❚ Pause';
+};
+$('greedy').onclick = () => { start(1e-9); S.cooling = 1; running = true; $('go').textContent = '❚❚ Pause'; };
+cv.addEventListener('pointerdown', (e) => {
+  const r = cv.getBoundingClientRect(), m = 0.03, s = 1 - 2 * m;
+  pts = pts.concat([[((e.clientX - r.left) / r.width - m) / s, ((e.clientY - r.top) / r.height - m) / s]]);
+  load(true);
+});
+window.addEventListener('themechange', drawChart);
+load();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

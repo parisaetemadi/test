@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Sandbox — n-body gravity</title>
+<meta name="description" content="Fling planets into orbit. A live n-body gravity simulation with a preview of where your throw will go, the famous figure-eight three-body orbit, and collisions that merge.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: var(--radius-sm); background:#03060d; cursor: crosshair; touch-action: none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · gravity</div>
+    <h1>Orbit Sandbox</h1>
+    <p class="lede">Drag to throw a planet. The dotted line shows where it will go. Too slow and it falls in, too fast and it escapes. Three equal stars can dance a figure eight, or fly apart.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="btn-row" style="margin-bottom:12px"><div class="chips" id="scenes"></div></div>
+      <canvas id="cv" aria-label="Space; drag to launch a planet"></canvas>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="clear">Empty space</button>
+        <span style="flex:1"></span>
+        <span class="hint">Drag from a point: the arrow is the launch speed.</span>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <label style="display:flex; gap:8px; align-items:center; font-size:13px; color:var(--text-secondary)"><input type="checkbox" id="mergeOn" checked> Merge on collision</label>
+        <div id="st" style="margin-top:12px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The physics</h2></header>
+        <div class="eq">aᵢ = Σⱼ G mⱼ (rⱼ − rᵢ) / (|rⱼ − rᵢ|² + ε²)^{3/2}
+circular orbit:  v = √(G M / r)</div>
+        <p class="note">Newton’s law for every pair of bodies, stepped with velocity Verlet, a method that keeps energy from drifting so orbits stay closed. “Energy drift” shows how well it holds. The figure-eight orbit was found by Chenciner and Montgomery (<a href="https://doi.org/10.2307/2661357">Annals of Mathematics, 2000</a>). With three unequal suns there is no formula: tiny changes give a different future.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Simulation from gravity.mjs (G = 1); several Verlet sub-steps per frame; each body keeps its last 160 positions as a trail.
+// - Drag-to-launch: the preview path integrates a copy of the system for ~3 time units.
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { h } from '../../assets/viz.mjs';
+import { step, energy, merge, radius, SCENES } from './gravity.mjs';
+
+mountChrome('Orbit Sandbox');
+const $ = (id) => document.getElementById(id);
+const EPS = 0.005, DT = 0.0008;
+let bodies = [], e0 = 0, t = 0, playing = true, speed = 6, mass = 0.002, doMerge = true, drag = null, scene = '';
+const cv = $('cv'), ctx = cv.getContext('2d');
+const st = stats($('st'), [{ key: 'n', label: 'Bodies' }, { key: 'drift', label: 'Energy drift' }, { key: 't', label: 'Time' }]);
+
+const chips = Object.keys(SCENES).map((n) => { const b = h('button', { class: 'chip', text: n, onclick: () => load(n) }); $('scenes').append(b); return b; });
+function load(name) {
+  scene = name; bodies = name ? SCENES[name]() : []; t = 0; e0 = bodies.length > 1 ? energy(bodies, EPS) : 0;
+  chips.forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === name)));
+}
+slider($('ctl'), { label: 'Speed', min: 1, max: 20, step: 1, value: speed, fmt: (v) => v + '×', onInput: (v) => { speed = v; } });
+slider($('ctl'), { label: 'New planet mass', min: 0.0005, max: 0.3, step: 0.0005, value: mass, fmt: (v) => (v >= 0.1 ? 'star-size ' : '') + v.toFixed(4), onInput: (v) => { mass = v; } });
+$('mergeOn').onchange = (e) => { doMerge = e.target.checked; };
+
+let W = 0, H = 0, scale = 1, dpr = 1;
+function size() {
+  dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  W = cv.width = Math.round(r.width * dpr); H = cv.height = Math.round(r.height * dpr); scale = H / 2.4;
+}
+new ResizeObserver(size).observe(cv);
+const toScreen = (x, y) => [W / 2 + x * scale, H / 2 - y * scale];
+const toWorld = (e) => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) * dpr - W / 2) / scale, -((e.clientY - r.top) * dpr - H / 2) / scale]; };
+const colour = (b) => (b.fixedColor === 'sun' ? '#ffd27a' : cssVar(`--series-${((b.hue - 1) % 8) + 1}`));
+
+function preview(x, y, vx, vy) {
+  const copy = bodies.map((b) => ({ ...b })).concat({ x, y, vx, vy, m: mass, hue: 0 });
+  const pts = [];
+  for (let i = 0; i < 1500; i++) { step(copy, DT * 2, EPS); if (i % 6 === 0) pts.push(toScreen(copy.at(-1).x, copy.at(-1).y)); }
+  return pts;
+}
+
+function draw() {
+  if (!W) return;
+  ctx.fillStyle = '#03060d'; ctx.fillRect(0, 0, W, H);
+  ctx.lineWidth = 1.5 * dpr;
+  for (const b of bodies) {
+    const tr = b.trail || [], c = colour(b);
+    ctx.strokeStyle = c;
+    for (let i = 1; i < tr.length; i++) {
+      ctx.globalAlpha = (i / tr.length) * 0.7;
+      ctx.beginPath(); ctx.moveTo(...toScreen(...tr[i - 1])); ctx.lineTo(...toScreen(...tr[i])); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  for (const b of bodies) {
+    const [sx, sy] = toScreen(b.x, b.y), r = Math.max(4 * dpr, radius(b.m) * scale);
+    ctx.fillStyle = colour(b);
+    if (b.fixedColor === 'sun') { ctx.shadowColor = '#ffb347'; ctx.shadowBlur = 18 * dpr; }
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+  }
+}
+function overlay() {
+  if (!drag) return;
+  const [ax, ay] = toScreen(drag.x, drag.y), [bx, by] = toScreen(drag.x + drag.vx * 0.5, drag.y + drag.vy * 0.5);
+  ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * dpr;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.setLineDash([2 * dpr, 5 * dpr]); ctx.globalAlpha = 0.8; ctx.beginPath();
+  drag.path.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); ctx.restore();
+}
+
+function frame() {
+  if (playing && bodies.length) {
+    for (let k = 0; k < speed; k++) { step(bodies, DT, EPS); t += DT; if (doMerge) bodies = merge(bodies); }
+    bodies = bodies.filter((b) => Math.hypot(b.x, b.y) < 30);
+    for (const b of bodies) { (b.trail ||= []).push([b.x, b.y]); if (b.trail.length > 160) b.trail.shift(); }
+  }
+  draw();
+  overlay();
+  const drift = bodies.length > 1 && e0 ? Math.abs((energy(bodies, EPS) - e0) / e0) : 0;
+  st.set('n', String(bodies.length));
+  st.set('drift', drift ? (drift < 1e-3 ? drift.toExponential(0) : (drift * 100).toFixed(1) + '%') : '—', drift > 0.01 ? cssVar('--warning') : undefined);
+  st.set('t', t.toFixed(1));
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); const [x, y] = toWorld(e); drag = { x, y, vx: 0, vy: 0, path: [] }; });
+cv.addEventListener('pointermove', (e) => {
+  if (!drag) return; const [x, y] = toWorld(e);
+  drag.vx = (x - drag.x) * 2; drag.vy = (y - drag.y) * 2; drag.path = preview(drag.x, drag.y, drag.vx, drag.vy);
+});
+cv.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const used = new Set(bodies.map((b) => b.hue)); let hue = 1; while (used.has(hue) && hue < 8) hue++;
+  bodies.push({ x: drag.x, y: drag.y, vx: drag.vx, vy: drag.vy, m: mass, hue });
+  e0 = bodies.length > 1 ? energy(bodies, EPS) : 0; drag = null; scene = '';
+});
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('clear').onclick = () => load('');
+load('Sun and planets');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

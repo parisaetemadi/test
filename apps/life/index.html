@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life — cellular automata</title>
+<meta name="description" content="Conway’s Game of Life and its cousins. Paint cells, stamp a glider gun, switch the rules and watch simple local laws build machines.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 8 / 5; display: block; border-radius: var(--radius-sm); background: var(--surface-0); cursor: crosshair; touch-action: none; image-rendering: pixelated; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .lbl { font-size: 12px; color: var(--text-faint); margin: 10px 0 6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math · emergence</div>
+    <h1>Life</h1>
+    <p class="lede">Each cell looks only at its eight neighbours. Three neighbours: a cell is born. Two or three: it survives. That one rule builds gliders, oscillators and guns that fire forever.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <canvas id="cv" aria-label="Cell grid; click or drag to draw"></canvas>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="step">Step</button>
+        <button class="btn" id="rand">Random</button>
+        <button class="btn" id="clear">Clear</button>
+      </div>
+      <div id="pop" style="margin-top:12px"></div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div class="lbl">Click to place</div>
+        <div class="chips" id="pats"></div>
+        <div class="lbl">Rule</div>
+        <div class="chips" id="rules"></div>
+        <div style="margin-top:12px" id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The rule</h2></header>
+        <div class="eq" id="ruleText">B3/S23
+born with 3 neighbours
+survives with 2 or 3</div>
+        <p class="note">John Conway’s Game of Life (<a href="https://web.stanford.edu/class/sts145/Library/life.pdf">Gardner, Scientific American, 1970</a>). The glider gun, found by Bill Gosper in 1970, proved a finite pattern can grow forever. Life can even run any computer program. Colour shows age: <span style="color:var(--seq-700)">newborn</span> to <span style="color:var(--seq-300)">old</span>. The grid wraps at the edges.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - 160×100 torus from life.mjs, drawn through ImageData (one pixel per cell, scaled up by CSS).
+// - Pattern tool stamps at the pointer; "Draw" paints single cells. Population chart keeps the last 400 generations.
+import { mountChrome, slider, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, linePath, onResize } from '../../assets/viz.mjs';
+import { create, step, stamp, population, randomFill, parseRule, PATTERNS, RULES } from './life.mjs';
+
+mountChrome('Life');
+const $ = (id) => document.getElementById(id);
+const W = 160, H = 100;
+let G = create(W, H), ruleName = 'Life', rule = parseRule(RULES.Life), playing = true, speed = 2, tool = 'Glider gun', hist = [], tick = 0;
+const cv = $('cv'), ctx = cv.getContext('2d'); cv.width = W; cv.height = H;
+const img = ctx.createImageData(W, H);
+const st = stats($('st'), [{ key: 'gen', label: 'Generation' }, { key: 'pop', label: 'Alive' }]);
+
+const patChips = ['Draw', ...Object.keys(PATTERNS)].map((n) => { const b = h('button', { class: 'chip', text: n, onclick: () => { tool = n; mark(); } }); $('pats').append(b); return b; });
+const ruleChips = Object.keys(RULES).map((n) => { const b = h('button', { class: 'chip', text: n, onclick: () => setRule(n) }); $('rules').append(b); return b; });
+function mark() { patChips.forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === tool))); ruleChips.forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === ruleName))); }
+function setRule(n) {
+  ruleName = n; rule = parseRule(RULES[n]);
+  const nums = (a) => [...a].map((v, i) => (v ? i : null)).filter((v) => v !== null).join(', ') || 'never';
+  $('ruleText').textContent = `${RULES[n]}\nborn with ${nums(rule.born)} neighbours\nsurvives with ${nums(rule.survive)}`;
+  mark();
+}
+slider($('ctl'), { label: 'Speed', min: 1, max: 10, step: 1, value: speed, fmt: (v) => v + ' gen/frame', onInput: (v) => { speed = v; } });
+
+const hexRGB = (s) => { const n = parseInt(s.trim().slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function render() {
+  const bg = hexRGB(cssVar('--surface-0')), young = hexRGB(cssVar('--seq-700')), old = hexRGB(cssVar('--seq-300'));
+  const d = img.data;
+  for (let i = 0; i < W * H; i++) {
+    const o = i * 4;
+    if (!G.cells[i]) { d[o] = bg[0]; d[o + 1] = bg[1]; d[o + 2] = bg[2]; d[o + 3] = 255; continue; }
+    const f = Math.min(1, (G.age[i] - 1) / 30);
+    d[o] = young[0] + (old[0] - young[0]) * f; d[o + 1] = young[1] + (old[1] - young[1]) * f; d[o + 2] = young[2] + (old[2] - young[2]) * f; d[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+let popW = 0;
+function drawPop() {
+  if (!popW) return;
+  const box = $('pop'); box.textContent = '';
+  const { svg, plot } = newChart(popW, 110, { t: 8, r: 8, b: 22, l: 44 });
+  const g0 = Math.max(0, G.gen - hist.length), top = Math.max(10, ...hist) * 1.1;
+  const x = scaleLinear(g0, g0 + Math.max(50, hist.length), plot.x0, plot.x1), y = scaleLinear(0, top, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [g0, G.gen], yTicks: [0, Math.round(top / 1.1)] });
+  if (hist.length > 1) svg.append(el('path', { d: linePath(hist.map((v, i) => [x(g0 + i), y(v)])), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+  svg.append(el('text', { x: plot.x1, y: plot.y0 + 10, 'text-anchor': 'end', 'font-size': 11, fill: cssVar('--text-faint') }, ['cells alive per generation']));
+  box.append(svg);
+}
+onResize($('pop'), (w) => { popW = w; drawPop(); });
+
+function advance(n) {
+  for (let k = 0; k < n; k++) { step(G, rule); hist.push(population(G)); if (hist.length > 400) hist.shift(); }
+}
+function frame() {
+  if (playing) advance(speed);
+  render();
+  st.set('gen', String(G.gen)); st.set('pop', String(population(G)));
+  if (++tick % 6 === 0) drawPop();
+  requestAnimationFrame(frame);
+}
+
+const cell = (e) => { const r = cv.getBoundingClientRect(); return [Math.floor(((e.clientX - r.left) / r.width) * W), Math.floor(((e.clientY - r.top) / r.height) * H)]; };
+let painting = null;
+cv.addEventListener('pointerdown', (e) => {
+  const [x, y] = cell(e); cv.setPointerCapture(e.pointerId);
+  if (tool === 'Draw') { const i = y * W + x; painting = G.cells[i] ? 0 : 1; G.cells[i] = painting; G.age[i] = painting; }
+  else stamp(G, PATTERNS[tool], x, y);
+  render();
+});
+cv.addEventListener('pointermove', (e) => { if (painting === null) return; const [x, y] = cell(e); const i = y * W + x; if (i >= 0 && i < W * H) { G.cells[i] = painting; G.age[i] = painting; } });
+cv.addEventListener('pointerup', () => { painting = null; });
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('step').onclick = () => advance(1);
+$('rand').onclick = () => { G = create(W, H); randomFill(G, 0.28, rng(Date.now() % 1e6)); hist = []; };
+$('clear').onclick = () => { G = create(W, H); hist = []; };
+window.addEventListener('themechange', () => { render(); drawPop(); });
+
+// The eater sits in the gun's glider stream and eats every glider, so the torus never wraps debris back into the gun.
+stamp(G, PATTERNS['Glider gun'], 4, 4);
+stamp(G, PATTERNS.Eater, 57, 43);
+stamp(G, PATTERNS.Pulsar, 115, 55);
+setRule('Life');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

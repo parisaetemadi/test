@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab — interactive science, health and finance experiments</title>
-<meta name="description" content="Twenty-one hands-on browser labs: fluids, fractals, chaos, flocking, music, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
+<meta name="description" content="Twenty-seven hands-on browser labs: fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
 <link rel="stylesheet" href="assets/style.css">
 <style>
   .hero .wrap-in { position: relative; z-index: 1; }
@@ -21,7 +21,7 @@
   <div class="wrap wrap-in">
     <div class="eyebrow">Interactive labs · runs in your browser</div>
     <h1>Models you can touch.</h1>
-    <p class="lede">Twenty-one small laboratories: a fluid you can stir, a fractal you can fall into, chaos, flocks, music, search algorithms, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <p class="lede">Twenty-seven small laboratories: a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
     <div class="meta" id="meta"></div>
   </div>
 </header>
@@ -94,6 +94,45 @@ const ART = {
   groove(g) {
     const hits = [[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0]];
     hits.forEach((row, r) => row.forEach((on, c) => g.append(el('rect', { x: 14 + c * 17.2, y: 14 + r * 23, width: 14, height: 18, rx: 3, fill: on ? S(r === 3 ? 5 : r + 1) : 'var(--surface-3)' }))));
+  },
+  neural(g) {
+    for (let i = 0; i < 30; i++) for (let j = 0; j < 12; j++) {
+      const x = (i - 14.5) / 9, y = (j - 5.5) / 4.5, v = Math.tanh(3 * (x * x + y * y - 0.9));
+      g.append(el('rect', { x: i * 10, y: j * 10, width: 10, height: 10, fill: v > 0 ? 'var(--critical)' : S(1), opacity: Math.abs(v) * 0.45 }));
+    }
+    const r = rng(5);
+    for (let k = 0; k < 40; k++) { const a = r() * 6.283, rad = k % 2 ? 0.35 + r() * 0.4 : 1.25 + r() * 0.35; g.append(el('circle', { cx: 150 + Math.cos(a) * rad * 90, cy: 60 + Math.sin(a) * rad * 45, r: 3, fill: k % 2 ? S(1) : 'var(--critical)', stroke: 'var(--text-primary)', 'stroke-width': 0.8 })); }
+  },
+  waves(g) {
+    for (let i = 0; i < 60; i++) for (let j = 0; j < 24; j++) {
+      const x = i * 5, y = j * 5, v = Math.sin(Math.hypot(x - 120, y + 10) / 7) + Math.sin(Math.hypot(x - 180, y + 10) / 7);
+      g.append(el('rect', { x, y, width: 5, height: 5, fill: v > 0 ? 'var(--critical)' : S(1), opacity: Math.min(1, Math.abs(v) / 2) * 0.8 }));
+    }
+  },
+  gravity(g) {
+    [26, 44, 64].forEach((rx, i) => g.append(el('ellipse', { cx: 150, cy: 60, rx: rx * 1.8, ry: rx * 0.75, fill: 'none', stroke: S(i + 1), 'stroke-width': 1.2, opacity: 0.6 })));
+    g.append(el('circle', { cx: 150, cy: 60, r: 9, fill: '#ffd27a' }));
+    [[150 + 46.8, 60, 1], [150 - 37, 60 - 26, 2], [150 + 60, 60 + 40, 3]].forEach(([x, y, k]) => g.append(el('circle', { cx: x, cy: y, r: 4.5, fill: S(k) })));
+  },
+  life(g) {
+    const gun = [[5, 1], [5, 2], [6, 1], [6, 2], [5, 11], [6, 11], [7, 11], [4, 12], [8, 12], [3, 13], [9, 13], [3, 14], [9, 14], [6, 15], [4, 16], [8, 16], [5, 17], [6, 17], [7, 17], [6, 18], [3, 21], [4, 21], [5, 21], [3, 22], [4, 22], [5, 22], [2, 23], [6, 23], [1, 25], [2, 25], [6, 25], [7, 25], [3, 35], [4, 35], [3, 36], [4, 36]];
+    const glider = [[0, 1], [1, 2], [2, 0], [2, 1], [2, 2]];
+    for (const [r, c] of gun) g.append(el('rect', { x: 8 + c * 6.4, y: 6 + r * 6.4, width: 5.6, height: 5.6, rx: 1, fill: 'var(--seq-300)' }));
+    for (let k = 0; k < 3; k++) for (const [r, c] of glider) g.append(el('rect', { x: 200 + k * 26 + c * 6.4, y: 40 + k * 26 + r * 6.4, width: 5.6, height: 5.6, rx: 1, fill: 'var(--seq-700)' }));
+  },
+  sorting(g) {
+    const r = rng(9), n = 36;
+    for (let i = 0; i < n; i++) {
+      const v = i < 18 ? (i + 1) / 18 : 0.1 + r() * 0.9, hgt = v * 100;
+      g.append(el('rect', { x: 6 + i * 8, y: 112 - hgt, width: 6.5, height: hgt, rx: 1.5, fill: i === 22 || i === 27 ? S(2) : S(1), opacity: i < 18 ? 1 : 0.7 }));
+    }
+  },
+  tsp(g) {
+    const r = rng(31), pts = Array.from({ length: 22 }, () => [20 + r() * 260, 12 + r() * 96]);
+    const tour = [pts[0]], left = pts.slice(1);
+    while (left.length) { const l = tour.at(-1); let bi = 0; left.forEach((p, i) => { if (Math.hypot(p[0] - l[0], p[1] - l[1]) < Math.hypot(left[bi][0] - l[0], left[bi][1] - l[1])) bi = i; }); tour.push(left.splice(bi, 1)[0]); }
+    g.append(el('path', { d: 'M' + tour.map((p) => p.join(' ')).join('L') + 'Z', fill: 'none', stroke: S(1), 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+    for (const [x, y] of pts) g.append(el('circle', { cx: x, cy: y, r: 3, fill: 'var(--text-primary)' }));
   },
   paths(g) {
     const r = rng(12);
