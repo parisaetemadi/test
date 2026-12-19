@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evolution — a living world in your browser</title>
+<meta name="description" content="Creatures with neural-network brains forage, hunt, breed and mutate. Nobody programs their behaviour: it evolves. Watch species branch, go extinct, and race an ancestor against its descendant.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .stage { display: flex; flex-direction: column; align-self: stretch; }
+  .world { position: relative; flex: 1; min-height: 360px; }
+  #cv { width: 100%; height: 100%; position: absolute; inset: 0; display: block; border-radius: var(--radius-sm); background: var(--surface-0); touch-action: none; cursor: grab; }
+  #cv.meteor { cursor: crosshair; } #cv.food { cursor: copy; }
+  .hud { position: absolute; left: 10px; top: 10px; font: 12px var(--font-mono, ui-monospace, monospace); color: var(--text-secondary); background: color-mix(in srgb, var(--surface-0) 80%, transparent); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+  .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+  @media (max-width: 900px) { .row3 { grid-template-columns: 1fr; } }
+  .legend { display:flex; gap:10px; font-size:12px; color: var(--text-secondary); flex-wrap: wrap; margin-bottom: 6px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .log { font-size: 12.5px; color: var(--text-secondary); display: grid; gap: 4px; max-height: 210px; overflow: auto; }
+  .log b { color: var(--text-primary); font-weight: 600; }
+  .log .t { color: var(--text-faint); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .race { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .race canvas { width: 100%; aspect-ratio: 16 / 10; border-radius: 6px; background: var(--surface-0); display: block; }
+  .race .lbl { font-size: 12px; color: var(--text-secondary); margin: 6px 0 2px; }
+  .race .num { font: 600 20px var(--font-mono, ui-monospace, monospace); color: var(--text-primary); }
+  .tri { display:grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
+  .kv { font-size: 12px; color: var(--text-secondary); display:flex; justify-content: space-between; }
+  .empty { color: var(--text-faint); font-size: 13px; padding: 20px 0; text-align: center; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Life · evolution</div>
+    <h1>Evolution</h1>
+    <p class="lede">Every creature here has a tiny brain and a body made from its genes. Nobody tells them to find food or to hunt. Those that happen to survive have children, with small copying mistakes. Leave it running and watch behaviour appear, species split and die out.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel stage">
+      <div class="btn-row" style="margin-bottom:10px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <div id="tool"></div>
+        <span style="flex:1"></span>
+        <button class="btn" id="save">Save</button>
+        <button class="btn" id="load">Load</button>
+        <button class="btn" id="fresh">New world</button>
+      </div>
+      <div class="world">
+        <canvas id="cv" aria-label="The world. Scroll to zoom, drag to move, click a creature to inspect it"></canvas>
+        <div class="hud" id="hud"></div>
+      </div>
+      <div class="legend" style="margin-top:8px" id="worldLegend"></div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>World</h2></header>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Rules of nature</h2></header>
+        <div id="ctl"></div>
+        <label style="display:flex; gap:8px; align-items:center; font-size:13px; color:var(--text-secondary)"><input type="checkbox" id="pred" checked> Hunting allowed</label>
+      </div>
+    </aside>
+  </div>
+
+  <div class="row3">
+    <div class="panel">
+      <header><h2>Species over time</h2></header>
+      <div class="legend" id="popLegend"></div>
+      <div id="pop"></div>
+    </div>
+    <div class="panel">
+      <header><h2>Family tree</h2></header>
+      <div id="tree"></div>
+      <p class="note" style="margin-top:6px">Each line is a species, from its birth to extinction (or now). Branches show which species it split from.</p>
+    </div>
+    <div class="panel">
+      <header><h2>How bodies are changing</h2></header>
+      <div id="traits"></div>
+    </div>
+  </div>
+
+  <div class="row3">
+    <div class="panel">
+      <header><h2>Inspector</h2></header>
+      <div id="insp"><div class="empty">Click a creature in the world.</div></div>
+    </div>
+    <div class="panel">
+      <header><h2>Ancestor vs descendant</h2></header>
+      <p class="note" style="margin:0 0 8px">Same empty field, same plants, 1,500 ticks. Left: the founder of the selected creature’s family. Right: the selected creature (or today’s best grazer). Who has learned to forage?</p>
+      <div class="race">
+        <div><canvas id="raceA"></canvas><div class="lbl">Ancestor</div><div class="num" id="raceAn">—</div></div>
+        <div><canvas id="raceB"></canvas><div class="lbl">Descendant</div><div class="num" id="raceBn">—</div></div>
+      </div>
+      <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="race">▶ Run the race</button><span class="hint" id="raceMsg"></span></div>
+    </div>
+    <div class="panel">
+      <header><h2>What happened</h2></header>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:16px">
+    <header><h2>The model</h2></header>
+    <div class="split" style="grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px">
+      <div class="eq">brain: 9 senses → 6 neurons → turn, speed, bite
+energy cost per tick =
+  0.045·size^0.75            (basal, Kleiber)
++ 0.035·size·(speed·thrust)²   (moving)
++ 0.00035·sense radius        (seeing)
+plants give 18·(1 − diet²)
+prey gives 0.8·(its energy + body)·(1 − (1 − diet)²)
+a bite kills with chance diet²
+child when energy > 2·(40 + 30·size)</div>
+      <p class="note">Basal metabolism grows with body size to the ¾ power, as measured across animals by <a href="https://doi.org/10.3733/hilg.v06n11p315">Kleiber (Hilgardia, 1932)</a>. Brains, sizes, speeds, senses and diets are all inherited with random mutation; there is no fitness function, only who survives to breed. A lineage becomes a new species when its genes drift far enough from its founder. Everything on this page, including every chart, is the output of this simulation, and runs only in your browser. In the same spirit as <a href="https://thebibites.itch.io/the-bibites">The Bibites</a> and Karl Sims’ <a href="https://www.karlsims.com/evolved-virtual-creatures.html">Evolved Virtual Creatures (1994)</a>.</p>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+// - World: evolution.mjs stepped `speed` ticks per frame; camera with wheel-zoom, drag-pan, click-to-follow.
+// - Colour slots 1–7 from assignSlots (series-1…7), everything else gray "other"; hunters (diet > 0.5) are drawn with a jaw.
+// - Side panels redraw on a slower clock (every ~12 frames) from W.history / W.species / W.events.
+import { mountChrome, slider, segmented, stats, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, linePath, onResize } from '../../assets/viz.mjs';
+import * as E from './evolution.mjs';
+
+mountChrome('Evolution');
+const $ = (id) => document.getElementById(id);
+let W = E.createWorld({ seed: 1 + Math.floor(Math.random() * 1e6) }), picked = false, playing = true, speed = 6, tool = 'watch', sel = null, follow = false;
+const cv = $('cv'), ctx = cv.getContext('2d');
+const cam = { x: 800, y: 500, z: 0 };
+const st = stats($('st'), [{ key: 'n', label: 'Alive' }, { key: 'sp', label: 'Species' }, { key: 'gen', label: 'Generations' }, { key: 'hunt', label: 'Hunters' }, { key: 't', label: 'Time' }, { key: 'births', label: 'Births' }]);
+
+segmented($('tool'), [['watch', 'Watch'], ['meteor', 'Meteor'], ['food', 'Plant food']], tool, (v) => { tool = v; cv.className = v === 'watch' ? '' : v; });
+slider($('ctl'), { label: 'Simulation speed', min: 1, max: 30, step: 1, value: speed, fmt: (v) => v + ' ticks/frame', onInput: (v) => { speed = v; } });
+const ctlRegrow = slider($('ctl'), { label: 'Plant growth', min: 0.5, max: 5, step: 0.1, value: W.o.regrow, fmt: (v) => v.toFixed(1) + ' /tick', onInput: (v) => { W.o.regrow = v; } });
+const ctlMut = slider($('ctl'), { label: 'Mutation strength', min: 0, max: 3, step: 0.1, value: W.o.mutation, fmt: (v) => (v ? v.toFixed(1) + '×' : 'off'), onInput: (v) => { W.o.mutation = v; } });
+const ctlMet = slider($('ctl'), { label: 'Cost of living', min: 0.5, max: 2, step: 0.05, value: W.o.metabolism, fmt: (v) => v.toFixed(2) + '×', onInput: (v) => { W.o.metabolism = v; } });
+$('pred').onchange = (e) => { W.o.predation = e.target.checked; };
+function syncControls() { ctlRegrow.set(W.o.regrow); ctlMut.set(W.o.mutation); ctlMet.set(W.o.metabolism); $('pred').checked = W.o.predation; }
+
+const slotColour = (sp) => { const k = W.slots?.get(sp); return k ? cssVar(`--series-${k}`) : cssVar('--text-faint'); };
+const name = (id) => E.speciesName(id);
+
+let CW = 0, CH = 0, dpr = 1;
+new ResizeObserver(() => { const b = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1; CW = cv.width = Math.round(b.width * dpr); CH = cv.height = Math.round(b.height * dpr); if (!zoomed) { cam.z = minZ(); cam.x = W.o.w / 2; cam.y = W.o.h / 2; } }).observe(cv);
+let zoomed = false;
+const toScr = (x, y) => [(x - cam.x) * cam.z + CW / 2, (y - cam.y) * cam.z + CH / 2];
+const toWorld = (e) => { const b = cv.getBoundingClientRect(); return [((e.clientX - b.left) * dpr - CW / 2) / cam.z + cam.x, ((e.clientY - b.top) * dpr - CH / 2) / cam.z + cam.y]; };
+const minZ = () => Math.min(CW / W.o.w, CH / W.o.h);
+
+function drawWorld() {
+  if (!CW) return;
+  if (follow && sel && !sel.dead) { cam.x += (sel.x - cam.x) * 0.15; cam.y += (sel.y - cam.y) * 0.15; }
+  const z = cam.z;
+  ctx.fillStyle = cssVar('--surface-0'); ctx.fillRect(0, 0, CW, CH);
+  const [bx0, by0] = toScr(0, 0), [bx1, by1] = toScr(W.o.w, W.o.h);
+  ctx.strokeStyle = cssVar('--line'); ctx.lineWidth = dpr; ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+  for (const p of W.patches) {
+    const [x, y] = toScr(p.x, p.y), g = ctx.createRadialGradient(x, y, 0, x, y, p.rad * z);
+    g.addColorStop(0, 'rgba(70,150,90,0.16)'); g.addColorStop(1, 'rgba(70,150,90,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, p.rad * z, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = '#5fae6e';
+  const fr = Math.max(1, 1.8 * z);
+  for (const f of W.food) { const [x, y] = toScr(f.x, f.y); if (x < -5 || y < -5 || x > CW + 5 || y > CH + 5) continue; ctx.fillRect(x - fr / 2, y - fr / 2, fr, fr); }
+  for (const c of W.creatures) {
+    const [x, y] = toScr(c.x, c.y), R = Math.max(3 * dpr, E.radius(c.g) * z);
+    if (x < -R * 3 || y < -R * 3 || x > CW + R * 3 || y > CH + R * 3) continue;
+    const col = slotColour(c.sp);
+    ctx.fillStyle = col;
+    if (c.g.diet > 0.5) {
+      const a = c.angle, jaw = 0.55;
+      ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * R * 1.7, y + Math.sin(a) * R * 1.7);
+      ctx.arc(x, y, R, a + jaw, a - jaw + Math.PI * 2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = cssVar('--text-primary'); ctx.lineWidth = Math.max(1, 1.2 * dpr); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+      ctx.strokeStyle = cssVar('--surface-0'); ctx.lineWidth = Math.max(1, R * 0.25);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(c.angle) * R, y + Math.sin(c.angle) * R); ctx.stroke();
+    }
+  }
+  if (sel && !sel.dead) {
+    const [x, y] = toScr(sel.x, sel.y);
+    ctx.strokeStyle = cssVar('--text-primary'); ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.arc(x, y, E.radius(sel.g) * z + 6 * dpr, 0, 7); ctx.stroke();
+    ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(x, y, sel.g.sense * z, 0, 7); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  if (blast) { const [x, y] = toScr(blast.x, blast.y), k = blast.f / 30; ctx.fillStyle = `rgba(255,160,60,${0.5 * (1 - k)})`; ctx.beginPath(); ctx.arc(x, y, blast.r * z * (0.6 + k * 0.6), 0, 7); ctx.fill(); if (++blast.f > 30) blast = null; }
+  $('hud').textContent = `t ${W.t.toLocaleString()}  ·  ${W.creatures.length} alive  ·  ${playing ? speed + '×' : 'paused'}`;
+}
+let blast = null;
+
+// ---- camera and tools ----
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const [wx, wy] = toWorld(e), k = Math.exp(-e.deltaY * 0.0015);
+  cam.z = Math.max(minZ() * 0.9, Math.min(8, cam.z * k)); zoomed = true;
+  const [nx, ny] = toWorld(e); cam.x += wx - nx; cam.y += wy - ny;
+}, { passive: false });
+let drag = null;
+cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, moved: false }; });
+cv.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+  if (drag.moved && tool === 'watch') { cam.x -= (dx * dpr) / cam.z; cam.y -= (dy * dpr) / cam.z; drag.x = e.clientX; drag.y = e.clientY; follow = false; zoomed = true; }
+});
+cv.addEventListener('pointerup', (e) => {
+  const was = drag; drag = null; if (!was || was.moved) return;
+  const [x, y] = toWorld(e);
+  if (tool === 'meteor') { E.meteor(W, x, y, 180); blast = { x, y, r: 180, f: 0 }; if (sel?.dead) sel = null; logNow(); return; }
+  if (tool === 'food') { for (let i = 0; i < 60; i++) { const a = Math.random() * 6.283, d = Math.sqrt(Math.random()) * 70; W.food.push({ x: (x + Math.cos(a) * d + W.o.w) % W.o.w, y: (y + Math.sin(a) * d + W.o.h) % W.o.h, e: W.o.foodEnergy }); } return; }
+  let best = null, bd = 30 / cam.z;
+  for (const c of W.creatures) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c; } }
+  sel = best; follow = !!best; picked = !!best; if (best && cam.z < minZ() * 2.5) { cam.z = minZ() * 2.5; zoomed = true; }
+  drawInspector();
+});
+cv.addEventListener('dblclick', () => { sel = null; follow = false; zoomed = false; cam.z = minZ(); cam.x = W.o.w / 2; cam.y = W.o.h / 2; drawInspector(); });
+
+// ---- side panels ----
+function legendFor(box, ids) {
+  box.textContent = '';
+  for (const id of ids) box.append(h('span', {}, [h('i', { style: `background:${slotColour(id)}` }), name(id)]));
+  box.append(h('span', {}, [h('i', { style: `background:${cssVar('--text-faint')}` }), 'other']));
+}
+
+const widths = {};
+['pop', 'tree', 'traits', 'insp'].forEach((id) => onResize($(id), (w) => { widths[id] = w; redraw(); }));
+
+function drawPop() {
+  const w = widths.pop; if (!w) return;
+  const box = $('pop'); box.textContent = '';
+  const H = W.history; if (H.length < 2) { box.append(h('div', { class: 'empty', text: 'Collecting data…' })); return; }
+  const slotted = [...(W.slots || new Map()).entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+  const { svg, plot } = newChart(w, 190, { t: 8, r: 8, b: 24, l: 36 });
+  const ymax = Math.max(...H.map((r) => r.n)) * 1.05, x = scaleLinear(H[0].t, H.at(-1).t, plot.x0, plot.x1), y = scaleLinear(0, ymax, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [H[0].t, H.at(-1).t], xFmt: (v) => 't ' + Math.round(v).toLocaleString(), yTicks: [0, Math.round(ymax / 1.05)] });
+  const layers = [...slotted.map((id) => (r) => r.bySp[id] || 0), (r) => r.n - slotted.reduce((a, id) => a + (r.bySp[id] || 0), 0)];
+  const colours = [...slotted.map((id) => slotColour(id)), cssVar('--text-faint')];
+  const base = H.map(() => 0);
+  layers.forEach((f, li) => {
+    const top = H.map((r, i) => base[i] + f(r));
+    const d = linePath(H.map((r, i) => [x(r.t), y(top[i])])) + 'L' + H.map((r, i) => [x(r.t), y(base[i])]).reverse().map((p) => p.join(' ')).join('L') + 'Z';
+    svg.append(el('path', { d, fill: colours[li], opacity: li === layers.length - 1 ? 0.35 : 0.85, stroke: cssVar('--surface-1'), 'stroke-width': 0.6 }));
+    top.forEach((v, i) => { base[i] = v; });
+  });
+  box.append(svg);
+  legendFor($('popLegend'), slotted);
+  legendFor($('worldLegend'), slotted);
+}
+
+function drawTree() {
+  const w = widths.tree; if (!w) return;
+  const box = $('tree'); box.textContent = '';
+  const all = [...W.species.values()], keep = new Set(all.filter((s) => s.peak >= 8 || s.count >= 8 || W.slots?.has(s.id)).map((s) => s.id));
+  for (const id of [...keep]) { let s = W.species.get(id); while (s.parent) { keep.add(s.parent); s = W.species.get(s.parent); } }
+  const kids = new Map(); for (const s of all) if (keep.has(s.id)) { if (!kids.has(s.parent)) kids.set(s.parent, []); kids.get(s.parent).push(s); }
+  const order = []; const walk = (p) => { for (const s of (kids.get(p) || []).sort((a, b) => a.born - b.born)) { order.push(s); walk(s.id); } }; walk(0);
+  if (!order.length) { box.append(h('div', { class: 'empty', text: 'No lineages yet.' })); return; }
+  const rowH = Math.max(4, Math.min(12, 260 / order.length)), H = order.length * rowH + 30;
+  const { svg, plot } = newChart(w, H, { t: 6, r: 64, b: 22, l: 6 });
+  const x = scaleLinear(0, Math.max(1, W.t), plot.x0, plot.x1), yOf = new Map(order.map((s, i) => [s.id, plot.y0 + i * rowH + rowH / 2]));
+  drawAxes(svg, plot, x, scaleLinear(0, 1, plot.y1, plot.y0), { xTicks: [0, W.t], xFmt: (v) => 't ' + Math.round(v).toLocaleString(), yTicks: [] });
+  let lastLabel = -1e9;
+  for (const s of order) {
+    const y0 = yOf.get(s.id), end = s.count > 0 ? W.t : s.died ?? W.t, col = slotColour(s.id), alive = s.count > 0;
+    if (s.parent && yOf.has(s.parent)) svg.append(el('path', { d: `M${x(s.born)} ${yOf.get(s.parent)}V${y0}`, stroke: cssVar('--line'), fill: 'none', 'stroke-width': 1 }));
+    svg.append(el('line', { x1: x(s.born), x2: Math.max(x(s.born) + 1.5, x(end)), y1: y0, y2: y0, stroke: alive ? col : cssVar('--text-faint'), 'stroke-width': alive ? Math.min(4, rowH * 0.6) : 1.2, 'stroke-linecap': 'round', opacity: alive ? 1 : 0.6 }));
+    if (alive && W.slots?.has(s.id) && y0 - lastLabel >= 12 && (lastLabel = y0)) svg.append(el('text', { x: plot.x1 + 6, y: y0 + 4, 'font-size': 11, fill: cssVar('--text-secondary') }, [name(s.id)]));
+  }
+  box.append(svg);
+}
+
+function drawTraits() {
+  const w = widths.traits; if (!w) return;
+  const box = $('traits'); box.textContent = '';
+  const H = W.history; if (H.length < 2) { box.append(h('div', { class: 'empty', text: 'Collecting data…' })); return; }
+  const defs = [['size', 'Body size', 0.4, 4], ['speed', 'Top speed', 0.3, 3], ['sense', 'Sight range', 15, 220], ['diet', 'Diet → meat', 0, 1]];
+  const grid = h('div', { style: 'display:grid; grid-template-columns:1fr 1fr; gap:4px 10px' });
+  const cw = (w - 10) / 2;
+  for (const [k, label, lo, hi] of defs) {
+    const vals = H.map((r) => r[k]), vmin = Math.min(...vals), vmax = Math.max(...vals), pad = (vmax - vmin) * 0.15 || (hi - lo) * 0.05;
+    const { svg, plot } = newChart(cw, 92, { t: 18, r: 4, b: 6, l: 30 });
+    const x = scaleLinear(H[0].t, H.at(-1).t, plot.x0, plot.x1), y = scaleLinear(Math.max(lo, vmin - pad), Math.min(hi, vmax + pad), plot.y1, plot.y0);
+    drawAxes(svg, plot, x, y, { xTicks: [], yTicks: [+(Math.max(lo, vmin - pad)).toPrecision(2), +(Math.min(hi, vmax + pad)).toPrecision(2)] });
+    svg.append(el('path', { d: linePath(H.map((r) => [x(r.t), y(r[k])])), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+    svg.append(el('text', { x: plot.x0, y: 11, 'font-size': 11, fill: cssVar('--text-secondary') }, [`${label}: ${vals.at(-1).toFixed(k === 'sense' ? 0 : 2)}`]));
+    grid.append(svg);
+  }
+  box.append(grid);
+}
+
+const INS = ['food left/right', 'food ahead', 'food closeness', 'other left/right', 'other ahead', 'other closeness', 'other’s size', 'my energy', 'bias'], OUTS = ['turn', 'speed', 'bite'];
+function drawInspector() {
+  const box = $('insp'), w = widths.insp; if (!w) return;
+  box.textContent = '';
+  if (!sel || sel.dead) { box.append(h('div', { class: 'empty', text: sel ? 'It died. Click another creature.' : 'Click a creature in the world.' })); sel = null; return; }
+  const g = sel.g, sp = W.species.get(sel.sp);
+  box.append(h('div', { style: 'display:flex; align-items:center; gap:8px; margin-bottom:8px' }, [h('i', { style: `display:inline-block;width:12px;height:12px;border-radius:50%;background:${slotColour(sel.sp)}` }), h('b', { text: `${name(sel.sp)} #${sel.id}` }), h('span', { class: 'hint', text: g.diet > 0.5 ? 'hunter' : g.diet > 0.3 ? 'omnivore' : 'grazer' })]));
+  const tri = h('div', { class: 'tri' });
+  const bar = (label, v, lo, hi, txt) => h('div', {}, [h('div', { class: 'kv' }, [h('span', { text: label }), h('span', { text: txt })]), h('div', { class: 'bar' }, [h('span', { style: `width:${Math.max(3, ((v - lo) / (hi - lo)) * 100)}%` })])]);
+  tri.append(bar('Size', g.size, 0.4, 4, g.size.toFixed(2)), bar('Top speed', g.speed, 0.3, 3, g.speed.toFixed(2)), bar('Sight', g.sense, 15, 220, g.sense.toFixed(0)), bar('Diet', g.diet, 0, 1, g.diet.toFixed(2)),
+    bar('Energy', Math.max(0, sel.energy), 0, E.birthEnergy(g) * 2, sel.energy.toFixed(0)), bar('Mutation rate', g.mut, 0.02, 0.3, g.mut.toFixed(3)));
+  box.append(tri);
+  box.append(h('div', { class: 'kv', style: 'margin:8px 0 4px' }, [h('span', { text: `generation ${sel.gen} · age ${sel.age}` }), h('span', { text: `ate ${sel.eaten} plants, ${sel.prey} prey · ${sel.kids} children` })]));
+  const { svg } = newChart(w, 200, { t: 0, r: 0, b: 0, l: 0 });
+  const xs = [92, w / 2 + 20, w - 40], ys = (n, i) => 10 + (i + 0.5) * (180 / n);
+  let k = 0; const Wt = g.brain;
+  const neg = cssVar('--series-1'), pos = cssVar('--critical');
+  const edges = [];
+  for (let hh = 0; hh < E.NH; hh++) for (let i = 0; i < E.NIN; i++) edges.push([xs[0], ys(E.NIN, i), xs[1], ys(E.NH, hh), Wt[k++]]);
+  k += E.NH;
+  for (let o = 0; o < E.NOUT; o++) for (let hh = 0; hh < E.NH; hh++) edges.push([xs[1], ys(E.NH, hh), xs[2], ys(E.NOUT, o), Wt[k++]]);
+  for (const [a, b, c, d, v] of edges) svg.append(el('line', { x1: a, y1: b, x2: c, y2: d, stroke: v < 0 ? neg : pos, 'stroke-width': Math.min(3, Math.abs(v) * 1.2), opacity: Math.min(0.85, 0.15 + Math.abs(v) * 0.4) }));
+  const node = (x, y, v, label, right) => {
+    svg.append(el('circle', { cx: x, cy: y, r: 6, fill: v < 0 ? neg : pos, 'fill-opacity': Math.min(1, 0.15 + Math.abs(v)), stroke: cssVar('--text-faint'), 'stroke-width': 1 }));
+    if (label) svg.append(el('text', { x: right ? x + 10 : x - 10, y: y + 3.5, 'font-size': 10, 'text-anchor': right ? 'start' : 'end', fill: cssVar('--text-secondary') }, [label]));
+  };
+  INS.forEach((l, i) => node(xs[0], ys(E.NIN, i), sel.inp[i], l, false));
+  for (let i = 0; i < E.NH; i++) node(xs[1], ys(E.NH, i), sel.hid[i]);
+  OUTS.forEach((l, i) => node(xs[2], ys(E.NOUT, i), sel.out[i], l, true));
+  box.append(svg);
+  box.append(h('p', { class: 'note', style: 'margin-top:4px', text: `Live brain of a ${name(sp.id)}. Lines are inherited weights, red positive, blue negative; circles light up with what it senses and decides right now.` }));
+}
+
+function logNow() {
+  const box = $('log');
+  // tiny lineages come and go constantly; only log species that ever reached 8 members
+  const big = (id) => { const s = W.species.get(id); return s.peak >= 8 || s.count >= 8; };
+  const evs = W.events.slice(-300).reverse().filter((e) => (e.kind !== 'new' && e.kind !== 'extinct') || big(e.sp));
+  box.textContent = '';
+  if (!evs.length) { box.append(h('div', { class: 'empty', text: 'Nothing yet. Give it time.' })); return; }
+  for (const e of evs.slice(0, 40)) {
+    const t = h('span', { class: 't', text: 't ' + e.t.toLocaleString() });
+    const msg = e.kind === 'new' ? [h('b', { text: name(e.sp) }), ' branched off from ', h('b', { text: name(e.parent) })]
+      : e.kind === 'extinct' ? [h('b', { text: name(e.sp) }), ' went extinct']
+      : e.kind === 'meteor' ? ['☄ meteor strike: ', h('b', { text: String(e.n) }), ' killed'] : ['life nearly ended; new founders drifted in'];
+    box.append(h('div', {}, [t, ...msg]));
+  }
+}
+
+function redraw() { E.assignSlots(W); drawPop(); drawTree(); drawTraits(); drawInspector(); logNow(); }
+
+// ---- stats ----
+function drawStats() {
+  const t = E.traits(W);
+  st.set('n', String(t.n)); st.set('sp', String(E.living(W).length)); st.set('gen', t.gen.toFixed(0));
+  st.set('hunt', t.n ? Math.round((t.hunters / t.n) * 100) + '%' : '—'); st.set('t', W.t.toLocaleString()); st.set('births', W.births.toLocaleString());
+}
+
+// ---- race ----
+let race = null;
+// best grazer = highest plants per tick among creatures old enough for the rate to mean something
+function bestGrazer() { let b = null; for (const c of W.creatures) if (c.g.diet < 0.4 && c.age > 400 && (!b || c.eaten / c.age > b.eaten / b.age)) b = c; return b || W.creatures[0]; }
+$('race').onclick = () => {
+  const who = sel && !sel.dead && picked ? sel : bestGrazer(); if (!who) return;
+  const anc = E.rootOf(W, who.sp).founder;
+  race = { a: E.arena(anc, 7), b: E.arena(who.g, 7), t: 0, va: 0, vb: 0 };
+  $('raceMsg').textContent = `${name(E.rootOf(W, who.sp).id)} founder vs ${name(who.sp)} #${who.id}`;
+};
+function drawArena(canvas, A) {
+  const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1, w = Math.round(r.width * d), hh = Math.round(r.height * d);
+  if (canvas.width !== w) { canvas.width = w; canvas.height = hh; }
+  const c2 = canvas.getContext('2d'), s = w / A.o.w;
+  c2.fillStyle = cssVar('--surface-0'); c2.fillRect(0, 0, w, hh);
+  c2.fillStyle = '#5fae6e'; for (const f of A.food) c2.fillRect(f.x * s, f.y * s, 1.5 * d, 1.5 * d);
+  c2.fillStyle = cssVar('--series-1'); for (const c of A.creatures) { c2.beginPath(); c2.arc(c.x * s, c.y * s, 3 * d, 0, 7); c2.fill(); }
+}
+function stepRace() {
+  if (!race) return;
+  for (let i = 0; i < 12 && race.t < 1500; i++, race.t++) { race.va = E.arenaStep(race.a); race.vb = E.arenaStep(race.b); }
+  drawArena($('raceA'), race.a); drawArena($('raceB'), race.b);
+  $('raceAn').textContent = race.va.toFixed(1) + ' plants'; $('raceBn').textContent = race.vb.toFixed(1) + ' plants';
+  if (race.t >= 1500) { $('raceMsg').textContent += race.vb > race.va * 1.2 ? ' · the descendant forages better' : race.va > race.vb * 1.2 ? ' · the ancestor did better this time' : ' · about even'; race = null; }
+}
+
+// ---- save / load ----
+$('save').onclick = () => { try { localStorage.setItem('evolution-save', E.save(W)); $('save').textContent = 'Saved ✓'; setTimeout(() => { $('save').textContent = 'Save'; }, 1500); } catch { $('save').textContent = 'Too big to save'; } };
+$('load').onclick = () => { const s = localStorage.getItem('evolution-save'); if (!s) { $('load').textContent = 'Nothing saved'; setTimeout(() => { $('load').textContent = 'Load'; }, 1500); return; } W = E.load(s); sel = null; syncControls(); redraw(); };
+$('fresh').onclick = () => { W = E.createWorld({ seed: 1 + Math.floor(Math.random() * 1e6), regrow: W.o.regrow, mutation: W.o.mutation, metabolism: W.o.metabolism, predation: W.o.predation }); sel = null; cam.z = minZ(); cam.x = W.o.w / 2; cam.y = W.o.h / 2; redraw(); };
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+window.addEventListener('themechange', redraw);
+
+let frameNo = 0;
+function frame() {
+  if (playing) for (let i = 0; i < speed; i++) E.step(W);
+  if (sel?.dead) { sel = null; follow = false; picked = false; drawInspector(); }
+  drawWorld(); stepRace();
+  if (++frameNo % 12 === 0) { drawStats(); if (sel) drawInspector(); }
+  // until the user picks one, keep the inspector showing a long-lived creature (they are the interesting ones)
+  if (frameNo % 45 === 0 && !picked && (!sel || sel.dead) && W.creatures.length) { sel = W.creatures.reduce((a, c) => (c.age > a.age ? c : a)); drawInspector(); }
+  if (frameNo % 45 === 0) redraw();
+  requestAnimationFrame(frame);
+}
+redraw(); drawStats();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

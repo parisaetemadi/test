@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab — interactive science, health and finance experiments</title>
-<meta name="description" content="Thirty-one hands-on browser labs: fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
+<meta name="description" content="Thirty-two hands-on browser labs: an evolving world, fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
 <link rel="stylesheet" href="assets/style.css">
 <style>
   .hero .wrap-in { position: relative; z-index: 1; }
@@ -21,7 +21,7 @@
   <div class="wrap wrap-in">
     <div class="eyebrow">Interactive labs · runs in your browser</div>
     <h1>Models you can touch.</h1>
-    <p class="lede">Thirty-one small laboratories: a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <p class="lede">Thirty-two small laboratories: a world where creatures evolve their own brains, a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
     <div class="meta" id="meta"></div>
   </div>
 </header>
@@ -155,6 +155,16 @@ const ART = {
       const cx = i * 20 + (j % 2 ? 10 : 0), cy = j * 17.3, k = (i * 7 + j * 3) % 11, fill = k === 0 ? S(1) : k === 5 ? 'var(--critical)' : 'var(--diverge-mid)';
       let d = ''; for (let a = 0; a < 6; a++) { const t = Math.PI / 6 + (a * Math.PI) / 3; d += (a ? 'L' : 'M') + (cx + Math.cos(t) * 10.5).toFixed(1) + ' ' + (cy + Math.sin(t) * 10.5).toFixed(1); }
       g.append(el('path', { d: d + 'Z', fill, stroke: 'var(--surface-0)', 'stroke-width': 1.6 }));
+    }
+  },
+  evolution(g) {
+    const r = rng(17);
+    [[70, 40, 50], [210, 80, 60], [150, 20, 40]].forEach(([x, y, rad]) => g.append(el('circle', { cx: x, cy: y, r: rad, fill: '#5fae6e', opacity: 0.12 })));
+    for (let i = 0; i < 90; i++) g.append(el('rect', { x: r() * 300, y: r() * 120, width: 1.6, height: 1.6, fill: '#5fae6e', opacity: 0.8 }));
+    for (let i = 0; i < 34; i++) {
+      const x = 10 + r() * 280, y = 8 + r() * 104, k = i % 7 === 0 ? 2 : i % 3 === 0 ? 3 : 1, rad = 3 + r() * 3, a = r() * 6.28;
+      if (i % 9 === 4) { g.append(el('path', { d: `M${x + Math.cos(a) * rad * 1.8} ${y + Math.sin(a) * rad * 1.8} L${x + Math.cos(a + 0.6) * rad} ${y + Math.sin(a + 0.6) * rad} A${rad} ${rad} 0 1 1 ${x + Math.cos(a - 0.6) * rad} ${y + Math.sin(a - 0.6) * rad}Z`, fill: 'var(--text-faint)', stroke: 'var(--text-primary)', 'stroke-width': 1 })); continue; }
+      g.append(el('circle', { cx: x, cy: y, r: rad, fill: S(k) }));
     }
   },
   paths(g) {

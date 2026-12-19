@@ -7,6 +7,11 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'evolution', title: 'Evolution', group: 'Physics & nature', art: 'evolution',
+    blurb: 'A living world: creatures with neural-network brains forage, hunt, breed and mutate. Watch species branch and die out, drop a meteor, and race an ancestor against its descendant.',
+    tags: ['artificial life', 'natural selection', 'neural networks'],
+  },
+  {
     slug: 'attractor', title: 'Strange Attractors', group: 'Math & art', art: 'attractor',
     blurb: 'Pour thousands of particles through the Lorenz butterfly and three other attractors, spin them in 3-D, and watch twin starts split apart.',
     tags: ['Lorenz', 'chaos', '3-D'],
