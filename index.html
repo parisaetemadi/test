@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab — interactive science, health and finance experiments</title>
-<meta name="description" content="Thirty-three hands-on browser labs: an evolving world, a modular synthesizer, fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
+<meta name="description" content="Thirty-four hands-on browser labs: an evolving world, a modular synthesizer, an optics bench, fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
 <link rel="stylesheet" href="assets/style.css">
 <style>
   .hero .wrap-in { position: relative; z-index: 1; }
@@ -21,7 +21,7 @@
   <div class="wrap wrap-in">
     <div class="eyebrow">Interactive labs · runs in your browser</div>
     <h1>Models you can touch.</h1>
-    <p class="lede">Thirty-three small laboratories: a world where creatures evolve their own brains, a synthesizer you patch with cables, a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <p class="lede">Thirty-four small laboratories: a world where creatures evolve their own brains, a synthesizer you patch with cables, a prism and a raindrop you can take apart, a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
     <div class="meta" id="meta"></div>
   </div>
 </header>
@@ -166,6 +166,12 @@ const ART = {
       if (i % 9 === 4) { g.append(el('path', { d: `M${x + Math.cos(a) * rad * 1.8} ${y + Math.sin(a) * rad * 1.8} L${x + Math.cos(a + 0.6) * rad} ${y + Math.sin(a + 0.6) * rad} A${rad} ${rad} 0 1 1 ${x + Math.cos(a - 0.6) * rad} ${y + Math.sin(a - 0.6) * rad}Z`, fill: 'var(--text-faint)', stroke: 'var(--text-primary)', 'stroke-width': 1 })); continue; }
       g.append(el('circle', { cx: x, cy: y, r: rad, fill: S(k) }));
     }
+  },
+  optics(g) {
+    g.append(el('rect', { x: 0, y: 0, width: 300, height: 120, fill: '#07090d' }));
+    g.append(el('path', { d: 'M150 18 L190 92 L110 92 Z', fill: 'rgba(160,210,255,0.12)', stroke: 'rgba(185,215,255,0.8)', 'stroke-width': 1.2 }));
+    g.append(el('path', { d: 'M20 84 L131 56', stroke: '#e8ecf3', 'stroke-width': 2.4, opacity: 0.9 }));
+    ['#7a3cff', '#2f6bff', '#00a6ff', '#00c070', '#b8d800', '#ffb000', '#ff5a00', '#e01010'].forEach((c, i) => g.append(el('path', { d: `M170 58 L290 ${62 + i * 6.5}`, stroke: c, 'stroke-width': 2.2, opacity: 0.9 })));
   },
   synth(g) {
     [[20, 20, 2], [110, 20, 2], [200, 20, 2], [20, 70, 2], [110, 70, 2], [200, 70, 2]].forEach(([x, y]) => g.append(el('rect', { x, y, width: 80, height: 42, rx: 4, fill: 'var(--surface-2)', stroke: 'var(--line)' })));
