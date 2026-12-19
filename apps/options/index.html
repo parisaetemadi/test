@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Options Lab — strategy payoffs, Greeks and implied volatility</title>
+<meta name="description" content="Build a multi-leg options strategy and see its payoff today and at expiry, every Greek, and the implied volatility behind a market price.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .legs { display:grid; gap:6px; }
+  .leg { display:grid; grid-template-columns: 60px 66px 44px minmax(0,1fr) 54px 16px; gap:5px; align-items:center; font-size: 12.5px; }
+  .opt-split { grid-template-columns: 380px minmax(0, 1fr); }
+  @media (max-width: 920px) { .opt-split { grid-template-columns: minmax(0,1fr); } }
+  .leg select, .leg input { padding: 6px 5px; font-size: 12.5px; min-width: 0; }
+  .leg .prem { font-family: var(--mono); color: var(--text-secondary); text-align: right; }
+  .leg-head { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .05em; }
+  .x { background:none; border:0; color: var(--text-faint); cursor:pointer; font-size:16px; padding:0; }
+  .greek-grid { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  @media (max-width: 920px) { .greek-grid { grid-template-columns: 1fr; } }
+  .greek-grid h3 { font-size: 12.5px; color: var(--text-secondary); font-weight: 500; margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Finance · derivatives</div>
+    <h1>Options Lab</h1>
+    <p class="lede">Pick a strategy or build your own. See what it makes or loses at every price, how that changes as expiry nears, and which risks — the Greeks — you're carrying.</p>
+  </header>
+
+  <div class="split opt-split">
+    <aside class="panel sticky-side">
+      <header><h2>Market</h2></header>
+      <div id="c-mkt"></div>
+      <header style="margin-top:16px"><h2>Strategy</h2></header>
+      <select id="preset" style="margin-bottom:12px"></select>
+      <div class="legs" id="legs"></div>
+      <button class="btn" id="add" style="margin-top:10px">+ Add leg</button>
+    </aside>
+
+    <section class="grid">
+      <div class="panel"><div id="stats"></div></div>
+      <div class="panel">
+        <header><h2>Profit &amp; loss</h2><span class="hint">per unit · hover for values</span></header>
+        <div id="pl"></div>
+        <div id="c-time" style="margin-top:10px"></div>
+        <div class="legend" id="pl-legend"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Greeks across prices</h2><span class="hint">today's position</span></header>
+        <div class="greek-grid" id="greeks"></div>
+      </div>
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>Implied volatility</h2></header>
+          <div id="c-iv"></div>
+          <div id="iv-out"></div>
+        </div>
+        <div class="panel">
+          <header><h2>The model</h2></header>
+          <div class="eq">C = S·e^(−qT)·N(d₁) − K·e^(−rT)·N(d₂)
+P = K·e^(−rT)·N(−d₂) − S·e^(−qT)·N(−d₁)
+d₁ = [ln(S/K) + (r − q + σ²/2)·T] / (σ√T)
+d₂ = d₁ − σ√T</div>
+          <p class="note">Black–Scholes–Merton (1973): constant volatility, lognormal prices, no jumps, European exercise. Real markets show a volatility smile, so model prices are a guide, not quotes. Probability of profit is risk-neutral. <strong>Educational only — not investment advice.</strong></p>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Options Lab · Black–Scholes–Merton pricing, Greeks, Newton implied volatility.</footer>
+
+<script type="module">
+import { mountChrome, slider, stats } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, linePath, areaPath, el, h, tooltip, hoverIndex, onResize, pct, fmt } from '../../assets/viz.mjs';
+import { bs, impliedVol, pnl, payoffAtExpiry, greeks, breakevens, extremes, probProfit, priceLegs, entryCost, PRESETS } from './options.mjs';
+
+mountChrome('Options Lab');
+
+const cm = document.getElementById('c-mkt');
+const S0 = slider(cm, { label: 'Stock price', min: 10, max: 500, step: 1, value: 100, fmt: (v) => '$' + v, onInput: () => { reprice(); } });
+const vol = slider(cm, { label: 'Volatility (σ, yearly)', min: 0.05, max: 1.2, step: 0.01, value: 0.25, fmt: (v) => pct(v, 0), onInput: () => reprice() });
+const days = slider(cm, { label: 'Days to expiry', min: 1, max: 365, step: 1, value: 45, onInput: () => { tSlide.input.max = days(); tSlide.set(Math.min(tSlide(), days())); reprice(); } });
+const rate = slider(cm, { label: 'Risk-free rate', min: 0, max: 0.1, step: 0.0025, value: 0.04, fmt: (v) => pct(v, 2), onInput: () => reprice() });
+const divy = slider(cm, { label: 'Dividend yield', min: 0, max: 0.08, step: 0.0025, value: 0, fmt: (v) => pct(v, 2), onInput: () => reprice() });
+const tSlide = slider(document.getElementById('c-time'), { label: 'Fast-forward (days passed)', min: 0, max: 45, step: 1, value: 0, fmt: (v) => v + ' d', onInput: () => draw() });
+
+const mkt = () => ({ S: S0(), T: days() / 365, r: rate(), sigma: vol(), q: divy() });
+let legsDef = PRESETS['Long straddle'](100);
+let legs = [];
+
+const presetSel = document.getElementById('preset');
+for (const k of [...Object.keys(PRESETS), 'Custom']) presetSel.append(h('option', { value: k, text: k }));
+presetSel.value = 'Long straddle';
+presetSel.addEventListener('change', () => { if (PRESETS[presetSel.value]) { legsDef = PRESETS[presetSel.value](S0()); renderLegs(); reprice(); } });
+
+function renderLegs() {
+  const box = document.getElementById('legs');
+  box.replaceChildren(h('div', { class: 'leg leg-head' }, ['Side', 'Type', 'Qty', 'Strike', 'Price', ''].map((t) => h('span', { text: t }))));
+  legsDef.forEach((l, i) => {
+    const side = h('select', {}, [h('option', { value: 1, text: 'Buy' }), h('option', { value: -1, text: 'Sell' })]); side.value = l.side;
+    const kind = h('select', {}, ['call', 'put', 'stock'].map((k) => h('option', { value: k, text: k }))); kind.value = l.kind;
+    const qty = h('input', { type: 'number', min: 1, value: l.qty });
+    const strike = h('input', { type: 'number', step: 1, value: l.strike }); strike.disabled = l.kind === 'stock';
+    const change = () => { l.side = +side.value; l.kind = kind.value; l.qty = Math.max(1, +qty.value || 1); l.strike = +strike.value || 1; strike.disabled = l.kind === 'stock'; presetSel.value = 'Custom'; reprice(); };
+    for (const n of [side, kind, qty, strike]) n.addEventListener('input', change);
+    box.append(h('div', { class: 'leg' }, [side, kind, qty, strike, h('span', { class: 'prem', 'data-i': i }), h('button', { class: 'x', text: '×', 'aria-label': 'Remove leg', onclick: () => { legsDef.splice(i, 1); presetSel.value = 'Custom'; renderLegs(); reprice(); } })]));
+  });
+}
+document.getElementById('add').addEventListener('click', () => { legsDef.push({ kind: 'call', side: 1, qty: 1, strike: Math.round(S0()) }); presetSel.value = 'Custom'; renderLegs(); reprice(); });
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'cost', label: 'Net cost' }, { key: 'max', label: 'Max profit' }, { key: 'min', label: 'Max loss' },
+  { key: 'be', label: 'Breakeven(s)' }, { key: 'pop', label: 'P(profit)' },
+]);
+document.getElementById('pl-legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'at expiry']),
+  h('span', {}, [h('i', { style: 'background:var(--series-2)' }), 'today (or after fast-forward)']),
+);
+
+const W = {};
+const tip = tooltip();
+for (const id of ['pl', 'greeks']) onResize(document.getElementById(id), (w) => { W[id] = w; draw(); });
+const money = (v) => (!Number.isFinite(v) ? (v > 0 ? 'unlimited' : '−unlimited') : (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2));
+
+function reprice() {
+  legs = priceLegs(legsDef, mkt());
+  document.querySelectorAll('.prem').forEach((n) => { const l = legs[+n.dataset.i]; n.textContent = l ? '$' + l.premium.toFixed(2) : ''; });
+  draw();
+}
+
+function range() { const S = S0(); return [Math.max(0.01, S * 0.5), S * 1.5]; }
+
+function draw() {
+  if (!legs.length) return;
+  const m = mkt();
+  const [lo, hi] = range();
+  const cost = entryCost(legs);
+  st.set('cost', (cost >= 0 ? 'pay ' : 'get ') + '$' + Math.abs(cost).toFixed(2));
+  const ex = extremes(legs, m, 0.01, hi * 2);
+  st.set('max', money(ex.max), 'var(--good)');
+  st.set('min', money(ex.min), 'var(--series-2)');
+  const bes = breakevens(legs, m, 0.01, hi * 2);
+  st.set('be', bes.length ? bes.map((b) => '$' + b.toFixed(2)).join(' · ') : 'none');
+  st.set('pop', pct(probProfit(legs, m), 0));
+
+  const w = W.pl || 760;
+  const { svg, plot } = newChart(w, 320, { t: 12, r: 16, b: 34, l: 56 });
+  const N = 240, xs = []; for (let i = 0; i <= N; i++) xs.push(lo + ((hi - lo) * i) / N);
+  const tLeft = Math.max(0, (days() - tSlide()) / 365);
+  const exp = xs.map((s) => payoffAtExpiry(legs, s, m));
+  const now = xs.map((s) => pnl(legs, s, tLeft, m));
+  const ymin = Math.min(...exp, ...now), ymax = Math.max(...exp, ...now);
+  const pad = (ymax - ymin) * 0.08 || 1;
+  const x = scaleLinear(lo, hi, plot.x0, plot.x1), y = scaleLinear(ymin - pad, ymax + pad, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xFmt: (v) => '$' + fmt(v), yFmt: (v) => (v < 0 ? '−' : '') + '$' + fmt(Math.abs(v)), xTitle: 'stock price at that time' });
+  const clipUp = 'clip-up-' + Math.random().toString(36).slice(2), clipDn = 'clip-dn-' + Math.random().toString(36).slice(2);
+  const defs = el('defs', {}, [
+    el('clipPath', { id: clipUp }, [el('rect', { x: plot.x0, y: plot.y0, width: plot.x1 - plot.x0, height: Math.max(0, y(0) - plot.y0) })]),
+    el('clipPath', { id: clipDn }, [el('rect', { x: plot.x0, y: y(0), width: plot.x1 - plot.x0, height: Math.max(0, plot.y1 - y(0)) })]),
+  ]);
+  svg.append(defs);
+  const area = areaPath(xs.map((s, i) => [x(s), y(exp[i])]), y(0));
+  svg.append(el('path', { d: area, fill: 'var(--good)', opacity: 0.13, 'clip-path': `url(#${clipUp})` }));
+  svg.append(el('path', { d: area, fill: 'var(--series-2)', opacity: 0.13, 'clip-path': `url(#${clipDn})` }));
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(0), y2: y(0), stroke: 'var(--text-faint)' }));
+  svg.append(el('line', { x1: x(S0()), x2: x(S0()), y1: plot.y0, y2: plot.y1, stroke: 'var(--text-faint)', 'stroke-dasharray': '3 3' }));
+  svg.append(el('text', { class: 'tick', x: x(S0()) + 4, y: plot.y0 + 10 }, 'now'));
+  // ±1σ expected move at expiry
+  const sd = S0() * vol() * Math.sqrt(days() / 365);
+  for (const v of [S0() - sd, S0() + sd]) if (v > lo && v < hi) svg.append(el('line', { x1: x(v), x2: x(v), y1: plot.y1 - 8, y2: plot.y1, stroke: 'var(--text-secondary)', 'stroke-width': 2 }));
+  svg.append(el('text', { class: 'tick', x: x(S0() + sd) + 4, y: plot.y1 - 10 }, '±1σ'));
+  svg.append(el('path', { class: 'series', d: linePath(xs.map((s, i) => [x(s), y(exp[i])])), stroke: 'var(--series-1)', 'stroke-width': 2.4 }));
+  svg.append(el('path', { class: 'series', d: linePath(xs.map((s, i) => [x(s), y(now[i])])), stroke: 'var(--series-2)' }));
+  for (const b of bes) if (b > lo && b < hi) svg.append(el('circle', { cx: x(b), cy: y(0), r: 4, fill: 'var(--surface-1)', stroke: 'var(--text-primary)', 'stroke-width': 1.5 }));
+  hoverIndex(svg, plot, scaleLinear(0, N, plot.x0, plot.x1), N + 1, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY - 8, `Stock at $${xs[i].toFixed(2)}`, [
+      { label: 'At expiry', value: money(exp[i]), color: 'var(--series-1)' },
+      { label: tSlide() ? `After ${tSlide()} d` : 'Today', value: money(now[i]), color: 'var(--series-2)' },
+    ]);
+  });
+  document.getElementById('pl').replaceChildren(svg);
+  drawGreeks(xs, x, tLeft, m);
+}
+
+function drawGreeks(xs, _, tLeft, m) {
+  const box = document.getElementById('greeks');
+  const w = ((W.greeks || 760) - 10) / (box.clientWidth > 700 ? 2 : 1);
+  const defs = [
+    ['delta', 'Delta — $ change per $1 move', (v) => v.toFixed(2)],
+    ['gamma', 'Gamma — how fast delta changes', (v) => v.toFixed(3)],
+    ['theta', 'Theta — $ lost per day', (v) => v.toFixed(3)],
+    ['vega', 'Vega — $ per 1 vol point', (v) => v.toFixed(3)],
+  ];
+  const g = xs.map((s) => greeks(legs, s, Math.max(tLeft, 1e-6), m));
+  const here = greeks(legs, S0(), Math.max(tLeft, 1e-6), m);
+  box.replaceChildren(...defs.map(([k, title, f]) => {
+    const vals = g.map((d) => d[k]);
+    let mn = Math.min(0, ...vals), mx = Math.max(0, ...vals);
+    if (mx - mn < 1e-9) { mn -= 1; mx += 1; }
+    const { svg, plot } = newChart(w, 140, { t: 8, r: 10, b: 22, l: 44 });
+    const x = scaleLinear(xs[0], xs.at(-1), plot.x0, plot.x1), y = scaleLinear(mn, mx, plot.y1, plot.y0);
+    drawAxes(svg, plot, x, y, { yTicks: [mn, 0, mx].filter((v, i, a) => a.indexOf(v) === i), yFmt: f, xFmt: (v) => '$' + fmt(v), xTicks: [xs[0], S0(), xs.at(-1)] });
+    svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(0), y2: y(0), stroke: 'var(--line)' }));
+    svg.append(el('path', { class: 'series', d: linePath(xs.map((s, i) => [x(s), y(vals[i])])), stroke: 'var(--series-1)' }));
+    svg.append(el('circle', { cx: x(S0()), cy: y(here[k]), r: 4, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+    return h('div', {}, [h('h3', { text: `${title}: ${f(here[k])}` }), svg]);
+  }));
+}
+
+const civ = document.getElementById('c-iv');
+const ivType = h('select', {}, [h('option', { value: 'call', text: 'Call' }), h('option', { value: 'put', text: 'Put' })]);
+const ivK = h('input', { type: 'number', value: 100, step: 1 });
+const ivP = h('input', { type: 'number', value: 4.5, step: 0.05 });
+civ.append(h('div', { class: 'grid cols-3', style: 'gap:8px' }, [
+  h('label', { class: 'ctrl' }, [h('span', { text: 'Type', style: 'font-size:12px;color:var(--text-faint)' }), ivType]),
+  h('label', { class: 'ctrl' }, [h('span', { text: 'Strike', style: 'font-size:12px;color:var(--text-faint)' }), ivK]),
+  h('label', { class: 'ctrl' }, [h('span', { text: 'Market price', style: 'font-size:12px;color:var(--text-faint)' }), ivP]),
+]));
+function ivUpdate() {
+  const m = mkt();
+  const iv = impliedVol(ivType.value, +ivP.value, m.S, +ivK.value, m.T, m.r, m.q);
+  document.getElementById('iv-out').replaceChildren(h('p', { class: 'note', style: 'margin-top:4px', html: Number.isFinite(iv)
+    ? `<strong>Implied volatility: ${pct(iv, 1)}</strong> — the σ that makes Black–Scholes return $${(+ivP.value).toFixed(2)} for this ${ivType.value} (spot $${m.S}, ${days()} days).`
+    : '<strong>No implied volatility</strong> — that price is outside what any volatility can produce (below intrinsic value or above the stock price).' }));
+}
+for (const n of [ivType, ivK, ivP]) n.addEventListener('input', ivUpdate);
+for (const s of [S0, vol, days, rate, divy]) s.input.addEventListener('input', ivUpdate);
+
+renderLegs();
+reprice();
+ivUpdate();
+</script>
+</body>
+</html>

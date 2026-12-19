@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Epidemic Lab — agent-based outbreak simulator</title>
+<meta name="description" content="Watch an outbreak spread through 1,200 agents and bend the curve with vaccination, distancing and isolation, with a SEIR model alongside.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  /* - State colours: validated as a set (dark and light), fixed to the agent states below. */
+  :root { --st-s:#338ced; --st-e:#d28e05; --st-i:#e24d8b; --st-r:#9887ef; --st-v:#00a888; }
+  :root[data-theme="light"] { --st-s:#257de0; --st-e:#f2a600; --st-i:#ee7fac; --st-r:#6a4ce2; --st-v:#00b894; }
+  .world-wrap { position: relative; }
+  .world-wrap .day {
+    position: absolute; top: 10px; left: 12px; font-family: var(--mono); font-size: 12px;
+    color: var(--text-secondary); background: color-mix(in srgb, var(--surface-0) 80%, transparent);
+    padding: 3px 8px; border-radius: 6px;
+  }
+  .compare { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .compare .stat .v { font-size: 17px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · simulation</div>
+    <h1>Epidemic Lab</h1>
+    <p class="lede">1,200 people move around a town. One is infected. Set how contagious the disease is and what the town does about it, then watch the curve.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side" id="controls">
+      <header><h2>Disease</h2></header>
+      <div id="c-disease"></div>
+      <header style="margin-top:18px"><h2>Response</h2></header>
+      <div id="c-response"></div>
+      <div class="btn-row" style="margin-top:16px">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="reset">↺ New outbreak</button>
+      </div>
+      <div class="ctrl" style="margin-top:14px" id="c-speed"></div>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <header><h2>The town</h2><span class="hint">each dot is a person</span></header>
+        <div class="world-wrap">
+          <canvas class="sim" id="world" aria-label="Agents moving and changing state"></canvas>
+          <div class="day" id="day">day 0</div>
+        </div>
+        <div class="legend" style="margin-top:12px" id="legend"></div>
+      </div>
+
+      <div class="panel">
+        <div id="stats"></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>Epidemic curve</h2><span class="hint">share of town · dashed = SEIR model</span></header>
+        <div id="curve"></div>
+        <div id="curve-table"></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>Simulation vs. theory</h2></header>
+        <div class="compare" id="compare"></div>
+        <div class="eq" style="margin-top:14px">dS/dt = −β·S·I        dE/dt = β·S·I − σ·E
+dI/dt = σ·E − γ·I      dR/dt = γ·I
+β = R₀·γ·(1 − contact cut)·(isolation factor)   σ = 1/incubation   γ = 1/infectious
+final size z solves  z = 1 − e^(−R·z)          herd threshold = 1 − 1/R₀</div>
+        <p class="note"><strong>Why the two disagree.</strong> The SEIR model assumes everyone mixes with everyone. Real agents only meet neighbours, so infections cluster and burn out locally — the simulated outbreak usually ends a little smaller. Raise <em>mixing</em> and it converges to the theory. Numbers on this page come from a simulation, not real data.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Epidemic Lab · Model: Kermack–McKendrick SEIR; agent world is a contact-radius random walk.</footer>
+
+<script type="module">
+import { mountChrome, slider, stats, cssVar, fitCanvas } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, linePath, el, tooltip, hoverIndex, tableView, onResize, pct, h, spreadLabels } from '../../assets/viz.mjs';
+import { createWorld, stepWorld, counts, seir, attackRate, herdThreshold, rEff, done, TICKS_PER_DAY, S, E, I, R, V } from './epidemic.mjs';
+
+mountChrome('Epidemic Lab');
+
+const N = 1200;
+const STATES = [
+  { k: 'S', label: 'Susceptible', v: '--st-s' },
+  { k: 'E', label: 'Exposed', v: '--st-e' },
+  { k: 'I', label: 'Infectious', v: '--st-i' },
+  { k: 'R', label: 'Recovered', v: '--st-r' },
+  { k: 'V', label: 'Vaccinated', v: '--st-v' },
+];
+document.getElementById('legend').append(...STATES.map((s) => h('span', {}, [h('i', { style: `background:var(${s.v})` }), s.label])));
+
+const restart = () => reset();
+const dz = document.getElementById('c-disease');
+const rs = document.getElementById('c-response');
+const r0 = slider(dz, { label: 'R₀ (basic reproduction number)', min: 0.6, max: 8, step: 0.1, value: 2.8, fmt: (v) => v.toFixed(1), sub: 'Flu ≈ 1.3 · COVID-19 (2020) ≈ 2.5–3 · measles ≈ 12–18', onInput: restart });
+const inc = slider(dz, { label: 'Incubation (days)', min: 1, max: 10, step: 0.5, value: 3, fmt: (v) => v.toFixed(1), onInput: restart });
+const infd = slider(dz, { label: 'Infectious period (days)', min: 2, max: 14, step: 0.5, value: 6, fmt: (v) => v.toFixed(1), onInput: restart });
+const vax = slider(rs, { label: 'Vaccinated before outbreak', min: 0, max: 0.95, step: 0.01, value: 0, fmt: (v) => pct(v, 0), onInput: restart });
+const cut = slider(rs, { label: 'People staying home', min: 0, max: 0.9, step: 0.01, value: 0, fmt: (v) => pct(v, 0), onInput: restart });
+const iso = slider(rs, { label: 'Cases who isolate', min: 0, max: 1, step: 0.05, value: 0, fmt: (v) => pct(v, 0), onInput: restart });
+const isoD = slider(rs, { label: '…after this many days sick', min: 0, max: 6, step: 0.5, value: 2, fmt: (v) => v.toFixed(1), onInput: restart });
+const mix = slider(rs, { label: 'Mixing (how far people roam)', min: 0.002, max: 0.016, step: 0.001, value: 0.006, fmt: (v) => (v / 0.006).toFixed(1) + '×', onInput: (v) => { if (world) world.p.speed = v; } });
+const spd = slider(document.getElementById('c-speed'), { label: 'Playback speed', min: 1, max: 8, step: 1, value: 3, fmt: (v) => v + '×' });
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'day', label: 'Day' },
+  { key: 'now', label: 'Infectious now' },
+  { key: 'ever', label: 'Ever infected' },
+  { key: 'peak', label: 'Peak infectious' },
+  { key: 'rt', label: 'Observed Rₜ' },
+  { key: 'reff', label: 'Model R_eff' },
+]);
+const cmp = stats(document.getElementById('compare'), [
+  { key: 'sim', label: 'Simulated attack rate' },
+  { key: 'ode', label: 'SEIR attack rate' },
+  { key: 'fs', label: 'Final-size formula' },
+  { key: 'herd', label: 'Herd-immunity threshold' },
+]);
+
+let world, model, running = true, peak = 0, finished = false;
+const params = () => ({
+  n: N, r0: r0(), incubation: inc(), infectious: infd(), vax: vax(), contactCut: cut(),
+  isolation: iso(), isoDelay: isoD(), seed: 2 / N, days: 240, radius: 0.024, speed: mix(),
+});
+
+function reset() {
+  const p = params();
+  world = createWorld(p, (Math.random() * 1e9) | 0);
+  model = seir({ ...p, seed: p.seed });
+  peak = 0; finished = false;
+  cmp.set('ode', pct(model.R.at(-1), 1));
+  cmp.set('fs', pct(attackRate(rEff(p, 1), 1 - p.vax), 1));
+  cmp.set('herd', pct(herdThreshold(p.r0), 0));
+  cmp.set('sim', 'running…');
+  drawCurve();
+}
+
+const canvas = document.getElementById('world');
+let ctx, side = 400;
+const colors = {};
+const readColors = () => { for (const s of STATES) colors[s.k] = cssVar(s.v); colors.bg = cssVar('--surface-0'); };
+readColors();
+window.addEventListener('themechange', () => { readColors(); drawCurve(); });
+onResize(canvas.parentElement, (w) => { side = Math.min(w, 560); ctx = fitCanvas(canvas, w, side); });
+
+function drawWorld() {
+  const w = canvas.clientWidth;
+  ctx.fillStyle = colors.bg;
+  ctx.fillRect(0, 0, w, side);
+  const pad = 8, sx = w - pad * 2, sy = side - pad * 2;
+  const key = [colors.S, colors.E, colors.I, colors.R, colors.V];
+  for (const pass of [S, V, R, E, I]) {
+    ctx.fillStyle = key[pass];
+    for (let i = 0; i < world.n; i++) {
+      if (world.state[i] !== pass) continue;
+      const x = pad + world.x[i] * sx, y = pad + world.y[i] * sy;
+      const r = pass === I ? 3.2 : 2.3;
+      ctx.globalAlpha = world.isolated[i] ? 0.35 : 1;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      if (pass === I && !world.isolated[i]) {
+        ctx.globalAlpha = 0.14;
+        ctx.beginPath(); ctx.arc(x, y, world.p.radius * sx, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+const curveBox = document.getElementById('curve');
+const tip = tooltip();
+let curveW = 700;
+onResize(curveBox, (w) => { curveW = w; drawCurve(); });
+
+function drawCurve() {
+  if (!world) return;
+  const H = 260;
+  const { svg, plot } = newChart(curveW, H, { t: 12, r: 92, b: 34, l: 44 });
+  const hist = world.history;
+  const days = Math.max(60, Math.ceil((hist.at(-1)?.day || 0) / 20) * 20);
+  const x = scaleLinear(0, days, plot.x0, plot.x1);
+  const y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yFmt: (v) => Math.round(v * 100) + '%', xTitle: 'day' });
+  const odeI = model.I.slice(0, days + 1).map((v, d) => [x(d), y(v)]);
+  svg.append(el('path', { class: 'series', d: linePath(odeI), stroke: 'var(--st-i)', 'stroke-dasharray': '4 4', opacity: 0.7 }));
+  const keys = ['S', 'E', 'I', 'R'];
+  for (const k of keys) {
+    const pts = hist.map((r) => [x(r.day), y(r[k] / N)]);
+    svg.append(el('path', { class: 'series', d: linePath(pts), stroke: `var(--st-${k.toLowerCase()})` }));
+    const last = hist.at(-1);
+    if (last) {
+      svg.append(el('circle', { cx: x(last.day), cy: y(last[k] / N), r: 3.5, fill: `var(--st-${k.toLowerCase()})`, stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+    }
+  }
+  const last = hist.at(-1);
+  if (last) {
+    const labels = spreadLabels(keys.map((k) => ({ k, y: y(last[k] / N) })), 13, plot.y0 + 4, plot.y1 - 4);
+    for (const l of labels) {
+      const name = STATES.find((s) => s.k === l.k).label;
+      svg.append(el('text', { class: 'mark-label', x: plot.x1 + 8, y: l.y + 4 }, `${name} ${Math.round((last[l.k] / N) * 100)}%`));
+    }
+  }
+  hoverIndex(svg, plot, scaleLinear(0, hist.length - 1 || 1, x(0), x(hist.at(-1)?.day || 1)), hist.length, (i, ev) => {
+    if (i == null) return tip.hide();
+    const r = hist[i];
+    tip.show(ev.clientX, ev.clientY - 8, `Day ${r.day.toFixed(0)}`, [
+      ...keys.map((k) => ({ label: STATES.find((s) => s.k === k).label, value: pct(r[k] / N, 1), color: `var(--st-${k.toLowerCase()})` })),
+      { label: 'SEIR infectious', value: pct(model.I[Math.round(r.day)] ?? NaN, 1) },
+    ]);
+  });
+  curveBox.replaceChildren(svg);
+}
+
+function refreshTable() {
+  const box = document.getElementById('curve-table');
+  box.replaceChildren();
+  const rows = world.history.filter((r, i) => i % 5 === 0).map((r) => [r.day.toFixed(0), r.S, r.E, r.I, r.R, r.V]);
+  tableView(box, ['Day', 'S', 'E', 'I', 'R', 'V'], rows, 'Table view (every 5 days)');
+}
+
+function readouts() {
+  const c = counts(world);
+  peak = Math.max(peak, c.I);
+  const last = world.history.at(-1);
+  const day = world.tick / TICKS_PER_DAY;
+  st.set('day', day.toFixed(0));
+  st.set('now', String(c.I));
+  st.set('ever', pct((c.E + c.I + c.R) / N, 1));
+  st.set('peak', pct(peak / N, 1));
+  st.set('rt', Number.isFinite(last?.rt) ? last.rt.toFixed(2) : '—', last?.rt < 1 ? 'var(--good)' : '');
+  const reff = rEff(world.p, c.S / N);
+  st.set('reff', reff.toFixed(2), reff < 1 ? 'var(--good)' : '');
+  document.getElementById('day').textContent = `day ${day.toFixed(0)}`;
+}
+
+const playBtn = document.getElementById('play');
+playBtn.addEventListener('click', () => { running = !running; playBtn.textContent = running ? '❚❚ Pause' : '▶ Play'; });
+document.getElementById('reset').addEventListener('click', () => { reset(); running = true; playBtn.textContent = '❚❚ Pause'; });
+
+reset();
+let lastDay = -1;
+function frame() {
+  if (running && !finished) {
+    for (let k = 0; k < spd(); k++) stepWorld(world);
+    if (done(world)) {
+      finished = true;
+      const c = counts(world);
+      cmp.set('sim', pct(c.R / N, 1));
+      refreshTable();
+    }
+  }
+  drawWorld();
+  const d = world.history.length;
+  if (d !== lastDay) { lastDay = d; drawCurve(); readouts(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

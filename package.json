@@ -1,0 +1,9 @@
+{
+  "name": "lab",
+  "private": true,
+  "type": "module",
+  "description": "Thirteen interactive browser labs: health, brain, biotech, finance, math-art and language.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

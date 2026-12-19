@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conjugueur — a French conjugation engine and drill</title>
+<meta name="description" content="Type any French verb and see six tenses built by rule, then drill the forms you keep missing.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .verb-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .verb-row input { font: 600 22px var(--sans); padding: 8px 14px; border-radius: var(--radius-sm); border:1px solid var(--line); background: var(--surface-2); color: var(--text-primary); width: 240px; }
+  .badge { font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color: var(--text-secondary); }
+  .tenses { display:grid; gap:12px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin-top:16px; }
+  .tense { background: var(--surface-2); border-radius: var(--radius-sm); padding: 12px 14px; border:1px solid var(--line-soft); }
+  .tense h3 { margin:0 0 8px; font-size:13px; color: var(--text-faint); font-weight:600; letter-spacing:.03em; text-transform: uppercase; }
+  .tense ol { list-style:none; margin:0; padding:0; font-size:15px; line-height:1.75; }
+  .tense .pr { color: var(--text-faint); }
+  .tense .end { color: var(--series-1); font-weight:600; }
+  .tense .aux { color: var(--series-3); }
+  .rule { font-size:12px; color: var(--text-faint); margin-top:6px; }
+  .quiz { text-align:center; padding: 18px 0 6px; }
+  .quiz .prompt { font-size:14px; color: var(--text-faint); }
+  .quiz .verb { font-size: 34px; font-weight:700; margin: 4px 0; }
+  .quiz .who { font-size: 18px; color: var(--text-secondary); }
+  .quiz input { font: 600 22px var(--sans); text-align:center; padding:10px; width:min(360px, 100%); margin-top:14px; border-radius: var(--radius-sm); border:2px solid var(--line); background: var(--surface-2); color: var(--text-primary); transition: border-color .2s; }
+  .quiz input.ok { border-color: var(--good); }
+  .quiz input.bad { border-color: var(--critical); animation: shake .3s; }
+  .quiz input.near { border-color: var(--warning); }
+  @keyframes shake { 25%{transform:translateX(-6px)} 75%{transform:translateX(6px)} }
+  .feedback { min-height: 26px; margin-top:10px; font-size:15px; }
+  .streak { display:flex; gap:4px; justify-content:center; margin-top:10px; flex-wrap:wrap; }
+  .streak i { width:10px; height:10px; border-radius:3px; background: var(--surface-3); }
+  .streak i.ok { background: var(--good); } .streak i.bad { background: var(--critical); } .streak i.near { background: var(--warning); }
+  #heat { width:100%; display:block; }
+  .missed { display:flex; flex-wrap:wrap; gap:6px; }
+  .missed span { font-size:13px; padding:4px 10px; border-radius:999px; background: var(--surface-2); border:1px solid var(--line-soft); }
+  .missed b { color: var(--critical); font-weight:600; margin-left:4px; }
+  .tchips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Language · rules engine</div>
+    <h1>Conjugueur</h1>
+    <p class="lede">French verbs look chaotic until you see the machine: three regular groups, a few spelling rules, and about forty verbs that break them. Type a verb to watch it run, then drill the forms you get wrong.</p>
+  </header>
+
+  <section class="panel">
+    <div class="verb-row">
+      <input id="verb" list="verbs" value="prendre" autocomplete="off" spellcheck="false" aria-label="French verb infinitive">
+      <datalist id="verbs"></datalist>
+      <span class="badge" id="kind"></span>
+      <span class="badge" id="aux"></span>
+    </div>
+    <div class="tenses" id="tenses"></div>
+    <p class="note">Endings in <span style="color:var(--series-1);font-weight:600">blue</span>, auxiliaries in <span style="color:var(--series-3)">green</span>. Every form is built by rule from at most four stored pieces: the present, the participle, a future stem and a subjunctive stem.</p>
+  </section>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px; margin-top:18px">
+    <section class="panel">
+      <header><h2>Drill</h2><span class="hint">Enter to check · accents optional, but noted</span></header>
+      <div class="tchips" id="tchips"></div>
+      <div id="pool"></div>
+      <div class="quiz">
+        <div class="prompt" id="qtense"></div>
+        <div class="verb" id="qverb"></div>
+        <div class="who" id="qwho"></div>
+        <input id="answer" autocomplete="off" spellcheck="false" aria-label="Your answer">
+        <div class="feedback" id="fb"></div>
+        <div class="streak" id="streak"></div>
+      </div>
+      <div id="dstats" style="margin-top:14px"></div>
+    </section>
+
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Where you slip</h2><span class="hint">miss rate %</span></header>
+        <svg id="heat" viewBox="0 0 320 250" role="img" aria-label="Accuracy by tense and person"></svg>
+        <p class="note">Cells you miss are asked more often: each tense × person is weighted by its misses, so the drill drifts toward your weak spots.</p>
+      </div>
+      <div class="panel">
+        <header><h2>Most missed</h2></header>
+        <div class="missed" id="missed"><span style="color:var(--text-faint)">Nothing yet.</span></div>
+        <div class="btn-row" style="margin-top:12px"><button class="btn" id="reset">Reset progress</button></div>
+      </div>
+      <div class="panel">
+        <header><h2>How it's built</h2></header>
+        <div class="eq">imparfait = nous-stem + ais…
+futur     = infinitive + ai…
+cond.     = futur stem + ais…
+subj.     = ils-stem + e…
+passé c.  = avoir/être + pp</div>
+        <p class="note">Spelling rules: -cer → ç before a/o, -ger keeps e, e/é → è before a silent ending, appeler/jeter double the consonant, -yer → i. Rules written from standard French grammar; no conjugation database is used.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Explorer: renders six tenses of the typed verb, colouring ending vs stem.
+// - Drill: picks (verb, tense, person) weighted toward past misses; progress lives in localStorage.
+import { mountChrome, segmented, stats, cssVar } from '../../assets/lab.mjs';
+import { el, h } from '../../assets/viz.mjs';
+import { TENSES, TENSE_NAMES, PRONOUNS, IRREGULAR, ETRE_VERBS, COMMON, lookup, conjugate, withPronoun, check } from './conjugate.mjs';
+
+mountChrome('Conjugueur');
+
+const $ = (id) => document.getElementById(id);
+const verbIn = $('verb');
+$('verbs').append(...[...new Set([...COMMON, ...Object.keys(IRREGULAR)])].sort().map((v) => h('option', { value: v })));
+
+function splitEnding(form, verb) {
+  const stem = verb.slice(0, -2);
+  let i = 0;
+  while (i < form.length && i < stem.length && form[i] === stem[i]) i++;
+  if (i === 0) return [form, ''];
+  return [form.slice(0, i), form.slice(i)];
+}
+
+function renderExplorer() {
+  const v = verbIn.value.trim().toLowerCase();
+  const box = $('tenses');
+  box.textContent = '';
+  const t = lookup(v);
+  if (!t || !/(er|ir|re)$/.test(v)) {
+    $('kind').textContent = 'not a verb I know';
+    $('aux').textContent = '';
+    return;
+  }
+  $('kind').textContent = t.irregular ? (t.base ? `irregular · like ${t.base}` : 'irregular') : v.endsWith('er') ? '1st group · -er' : v.endsWith('ir') ? '2nd group · -ir' : '3rd group · -re';
+  $('aux').textContent = 'auxiliary: ' + (ETRE_VERBS.has(v) ? 'être' : 'avoir');
+  for (const tense of TENSES) {
+    const forms = conjugate(v, tense);
+    const ol = h('ol');
+    forms.forEach((f, p) => {
+      const line = withPronoun(f, p, tense);
+      const pron = line.slice(0, line.length - f.length);
+      const li = h('li', {}, [h('span', { class: 'pr', text: pron })]);
+      if (tense === 'passe') {
+        const sp = f.indexOf(' ');
+        li.append(h('span', { class: 'aux', text: f.slice(0, sp + 1) }), h('span', { text: f.slice(sp + 1) }));
+      } else {
+        const [a, b] = splitEnding(f, v);
+        li.append(h('span', { text: a }), h('span', { class: 'end', text: b }));
+      }
+      ol.append(li);
+    });
+    box.append(h('div', { class: 'tense' }, [h('h3', { text: TENSE_NAMES[tense] }), ol]));
+  }
+}
+verbIn.addEventListener('input', renderExplorer);
+renderExplorer();
+
+// ---------- drill ----------
+const KEY = 'conj-progress-v1';
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+let prog = Object.assign({ cells: {}, verbs: {}, total: 0, right: 0, best: 0, run: 0 }, load());
+const save = () => localStorage.setItem(KEY, JSON.stringify(prog));
+
+let enabled = new Set(['present', 'imparfait', 'passe', 'futur']);
+const tc = $('tchips');
+for (const t of TENSES) {
+  const b = h('button', { class: 'chip', text: TENSE_NAMES[t], 'aria-pressed': String(enabled.has(t)) });
+  b.onclick = () => {
+    if (enabled.has(t) && enabled.size === 1) return;
+    enabled.has(t) ? enabled.delete(t) : enabled.add(t);
+    b.setAttribute('aria-pressed', String(enabled.has(t)));
+    next();
+  };
+  tc.append(b);
+}
+let pool = 'common';
+segmented($('pool'), [['common', 'Top 50 verbs'], ['irregular', 'Irregulars only'], ['regular', 'Regulars only']], pool, (v) => { pool = v; next(); });
+
+function verbsFor() {
+  if (pool === 'irregular') return COMMON.filter((v) => lookup(v).irregular);
+  if (pool === 'regular') return COMMON.filter((v) => !lookup(v).irregular);
+  return COMMON;
+}
+const cellKey = (t, p) => t + '|' + p;
+function weight(c) { return c ? (1 + 3 * c.miss) / (1 + c.ok) : 2; }
+function pick(items, w) {
+  const tot = items.reduce((s, x) => s + w(x), 0);
+  let r = Math.random() * tot;
+  for (const x of items) { r -= w(x); if (r <= 0) return x; }
+  return items.at(-1);
+}
+
+let q = null, answered = false;
+const recent = [];
+function next() {
+  const cells = [];
+  for (const t of enabled) for (let p = 0; p < 6; p++) cells.push([t, p]);
+  const [tense, person] = pick(cells, ([t, p]) => weight(prog.cells[cellKey(t, p)]));
+  const vs = verbsFor().filter((v) => !recent.includes(v));
+  const verb = pick(vs, (v) => 1 + 2 * (prog.verbs[v]?.miss || 0));
+  recent.push(verb); if (recent.length > 6) recent.shift();
+  const form = conjugate(verb, tense)[person];
+  q = { verb, tense, person, form };
+  answered = false;
+  $('qtense').textContent = TENSE_NAMES[tense];
+  $('qverb').textContent = verb;
+  const lead = withPronoun('', person, tense).trim();
+  $('qwho').textContent = lead + ' …';
+  const a = $('answer');
+  a.value = ''; a.className = '';
+  $('fb').textContent = '';
+  a.focus({ preventScroll: true });
+}
+
+function record(result) {
+  const k = cellKey(q.tense, q.person);
+  const c = (prog.cells[k] ||= { ok: 0, miss: 0 });
+  const vv = (prog.verbs[q.verb] ||= { ok: 0, miss: 0, last: '' });
+  prog.total++;
+  if (result === 'wrong') { c.miss++; vv.miss++; vv.last = withPronoun(q.form, q.person, q.tense); prog.run = 0; }
+  else { c.ok++; vv.ok++; prog.right++; prog.run++; prog.best = Math.max(prog.best, prog.run); }
+  save();
+}
+
+const streakEl = $('streak');
+const hist = [];
+$('answer').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (answered) return next();
+  const res = check(e.target.value, q.form);
+  answered = true;
+  const full = withPronoun(q.form, q.person, q.tense);
+  e.target.className = res === 'exact' ? 'ok' : res === 'accents' ? 'near' : 'bad';
+  $('fb').innerHTML = '';
+  $('fb').append(
+    h('span', { text: res === 'exact' ? '✓ ' : res === 'accents' ? '≈ check the accents: ' : '✗ ' , style: `color:var(${res === 'exact' ? '--good' : res === 'accents' ? '--warning' : '--critical'})` }),
+    h('strong', { text: full }),
+    h('span', { text: '  · Enter for next', style: 'color:var(--text-faint);font-size:13px' }),
+  );
+  record(res);
+  hist.push(res === 'exact' ? 'ok' : res === 'accents' ? 'near' : 'bad');
+  if (hist.length > 30) hist.shift();
+  streakEl.replaceChildren(...hist.map((c) => h('i', { class: c })));
+  refresh();
+});
+
+const st = stats($('dstats'), [
+  { key: 'n', label: 'Answered' }, { key: 'acc', label: 'Accuracy' },
+  { key: 'run', label: 'Streak' }, { key: 'best', label: 'Best streak' },
+]);
+
+const inkOn = (hex) => {
+  const n = parseInt(hex.trim().slice(1), 16);
+  const lum = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return lum > 150 ? '#111' : '#fff';
+};
+function drawHeat() {
+  const svg = $('heat');
+  svg.textContent = '';
+  const L = 76, T = 22, cw = (320 - L - 4) / 6, ch = (250 - T - 6) / 6;
+  const ramp = ['--seq-100', '--seq-300', '--seq-500', '--seq-700'].map(cssVar);
+  PRONOUNS.forEach((p, j) => svg.append(el('text', { x: L + cw * j + cw / 2, y: 14, 'text-anchor': 'middle', class: 'axis-label', 'font-size': 11, fill: 'currentColor', opacity: 0.6 }, [p.split('/')[0]])));
+  TENSES.forEach((t, i) => {
+    svg.append(el('text', { x: L - 6, y: T + ch * i + ch / 2 + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'currentColor', opacity: 0.6 }, [TENSE_NAMES[t].replace('Passé composé', 'Passé c.').replace('Conditionnel', 'Cond.').replace('Subjonctif', 'Subj.')]));
+    for (let j = 0; j < 6; j++) {
+      const c = prog.cells[cellKey(t, j)];
+      const n = c ? c.ok + c.miss : 0;
+      const miss = n ? c.miss / n : null;
+      const fill = miss == null ? cssVar('--surface-2') : ramp[Math.min(3, Math.floor(miss * 4))];
+      const r = el('rect', { x: L + cw * j + 1, y: T + ch * i + 1, width: cw - 2, height: ch - 2, rx: 4, fill });
+      r.append(el('title', {}, [`${TENSE_NAMES[t]} · ${PRONOUNS[j]}: ${n ? Math.round(miss * 100) + '% missed of ' + n : 'not asked yet'}`]));
+      svg.append(r);
+      if (n) svg.append(el('text', { x: L + cw * j + cw / 2, y: T + ch * i + ch / 2 + 4, 'text-anchor': 'middle', 'font-size': 10.5, fill: inkOn(fill), 'pointer-events': 'none' }, [Math.round(miss * 100)]));
+    }
+  });
+}
+
+function refresh() {
+  st.set('n', String(prog.total));
+  st.set('acc', prog.total ? Math.round((100 * prog.right) / prog.total) + '%' : '—');
+  st.set('run', String(prog.run));
+  st.set('best', String(prog.best));
+  drawHeat();
+  const worst = Object.entries(prog.verbs).filter(([, v]) => v.miss).sort((a, b) => b[1].miss - a[1].miss).slice(0, 10);
+  const m = $('missed');
+  m.textContent = '';
+  if (!worst.length) m.append(h('span', { text: 'Nothing yet.', style: 'color:var(--text-faint)' }));
+  for (const [v, s] of worst) {
+    const chip = h('span', { title: 'last missed: ' + s.last, style: 'cursor:pointer' }, [v, h('b', { text: '×' + s.miss })]);
+    chip.onclick = () => { verbIn.value = v; renderExplorer(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    m.append(chip);
+  }
+}
+$('reset').onclick = () => { prog = { cells: {}, verbs: {}, total: 0, right: 0, best: 0, run: 0 }; save(); hist.length = 0; streakEl.textContent = ''; refresh(); };
+window.addEventListener('themechange', drawHeat);
+refresh();
+next();
+</script>
+</body>
+</html>

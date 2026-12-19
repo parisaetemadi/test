@@ -1,0 +1,36 @@
+# Lab
+
+Thirteen interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+
+**Live:** https://parisaetemadi.github.io/test/
+
+| Lab | Topic | What it does |
+|---|---|---|
+| [Epidemic Lab](https://parisaetemadi.github.io/test/apps/epidemic/) | Health & epi | Watch an outbreak spread through 1,200 agents, then bend the curve with vaccination, distancing and isolation. A SEIR model runs alongside as a check. |
+| [Neuron Lab](https://parisaetemadi.github.io/test/apps/neuron/) | Brain | The Hodgkin–Huxley equations, live. Inject current, block sodium or potassium channels and watch the action potential and its gates respond. |
+| [Test Accuracy](https://parisaetemadi.github.io/test/apps/bayes/) | Health & epi | Why a 99%-accurate test can still be wrong most of the time. Move prevalence, sensitivity and specificity and see 1,000 people sort into true and false results. |
+| [Survival Lab](https://parisaetemadi.github.io/test/apps/survival/) | Health & epi | Simulate a two-arm trial with censoring, then read it the way a paper does: Kaplan–Meier curves, number at risk, median survival and a log-rank test. |
+| [Power & Sample Size](https://parisaetemadi.github.io/test/apps/power/) | Health & epi | How many people does a study need? Power curves for comparing two proportions or two means, with the null and alternative distributions drawn. |
+| [PHI Scrubber](https://parisaetemadi.github.io/test/apps/deident/) | Health & epi | Paste a clinical note and watch names, dates, phone numbers, addresses and IDs get found and replaced — all in your browser, nothing sent anywhere. |
+| [Circadian Light](https://parisaetemadi.github.io/test/apps/circadian/) | Brain | How much does your screen at night delay your body clock? A melanopic-light model of melatonin suppression across a 24-hour day. |
+| [Sequence Lab](https://parisaetemadi.github.io/test/apps/sequence/) | Biotech | Paste DNA and get every open reading frame in six frames, the translated protein, GC content along the strand, and a codon-usage map. |
+| [Expression Explorer](https://parisaetemadi.github.io/test/apps/volcano/) | Biotech | A simulated RNA-seq experiment: moderated t-tests on 2,000 genes, Benjamini–Hochberg FDR, an interactive volcano plot and a clustered heatmap of the hits. |
+| [Options Lab](https://parisaetemadi.github.io/test/apps/options/) | Finance | Build a multi-leg options strategy and see its payoff today and at expiry, every Greek, and the implied volatility that backs out of a market price. |
+| [Portfolio Futures](https://parisaetemadi.github.io/test/apps/montecarlo/) | Finance | Ten thousand possible futures for a portfolio. A fan chart of outcomes, the odds of hitting a goal, and how deep the worst drawdowns go. |
+| [Turing Patterns](https://parisaetemadi.github.io/test/apps/turing/) | Math & art | Two chemicals, one rule, endless forms. A Gray–Scott reaction–diffusion system that grows coral, spots, stripes and dividing cells as you paint. |
+| [Conjugueur](https://parisaetemadi.github.io/test/apps/conjugate/) | Language | A French conjugation engine — regular groups, 40+ irregular verbs, six tenses — plus a drill mode that learns which forms you keep missing. |
+
+## Run locally
+
+```sh
+python3 -m http.server   # then open http://localhost:8000
+npm test                 # maths tests, Node 20+
+```
+
+## Layout
+
+- `index.html`: hub page; cards come from `apps/registry.mjs`.
+- `apps/<name>/index.html`: the page. `apps/<name>/<name>.mjs`: the maths, with no DOM, tested in `test/`.
+- `assets/`: shared design system (`style.css`), chart helpers (`viz.mjs`), controls (`lab.mjs`).
+
+Simulated numbers are labelled as simulated. Nothing here is medical or investment advice.

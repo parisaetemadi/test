@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Power &amp; Sample Size — how many people does a study need?</title>
+<meta name="description" content="Power curves for comparing two proportions or two means, with the null and alternative distributions drawn and a Monte Carlo check.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .answer { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  .answer .big { font-family: var(--mono); font-size: clamp(44px, 6vw, 72px); letter-spacing:-0.04em; line-height:1; }
+  .answer .say { color: var(--text-secondary); }
+  .answer .say b { color: var(--text-primary); font-weight: 600; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · study design</div>
+    <h1>Power &amp; Sample Size</h1>
+    <p class="lede">Too few people and a real effect hides in the noise. Too many and you waste time and money. Find the number in between, and see why it is what it is.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side">
+      <header><h2>Outcome</h2></header>
+      <div id="mode" style="margin-bottom:14px"></div>
+      <div id="c-effect"></div>
+      <header style="margin-top:16px"><h2>Error you accept</h2></header>
+      <div id="c-err"></div>
+      <div class="btn-row" style="margin-top:14px"><button class="btn" id="sim">Check with 1,000 simulated studies</button></div>
+      <div id="sim-out" class="note" style="display:none"></div>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <div class="answer"><span class="big" id="n">—</span><span class="say" id="say"></span></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>What the test sees</h2><span class="hint">z statistic under “no effect” vs. “real effect”</span></header>
+        <div id="dist"></div>
+        <div class="legend" id="dist-legend" style="margin-top:8px"></div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>Power vs. sample size</h2></header>
+          <div id="pcurve"></div>
+        </div>
+        <div class="panel">
+          <header><h2>Sample size vs. effect</h2><span class="hint">small effects cost a lot</span></header>
+          <div id="ncurve"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>The formulas</h2></header>
+        <div class="eq" id="formula"></div>
+        <p class="note"><strong>Assumptions.</strong> Two equal groups, two-sided test, normal approximation, no continuity correction or dropout. Add ~10–20% for expected dropout. Two-proportion result matches Fleiss (1981) without continuity correction; check a real protocol with a statistician.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Power &amp; Sample Size · normal-approximation formulas with a Monte Carlo check.</footer>
+
+<script type="module">
+import { mountChrome, slider, segmented } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, scaleLog, linePath, areaPath, el, h, tooltip, hoverIndex, onResize, pct, fmt } from '../../assets/viz.mjs';
+import { qnorm, nProportions, powerProportions, nMeans, powerMeans, ncp, simulatePower } from './power.mjs';
+
+mountChrome('Power & Sample Size');
+
+let mode = 'props';
+segmented(document.getElementById('mode'), [['props', 'Yes / no (proportions)'], ['means', 'Measurement (means)']], 'props', (v) => { mode = v; showCtrls(); update(); });
+
+const ce = document.getElementById('c-effect'), cerr = document.getElementById('c-err');
+const p1 = slider(ce, { label: 'Control group rate', min: 0.01, max: 0.95, step: 0.01, value: 0.2, fmt: (v) => pct(v, 0), onInput: () => update() });
+const p2 = slider(ce, { label: 'Treatment group rate', min: 0.01, max: 0.95, step: 0.01, value: 0.3, fmt: (v) => pct(v, 0), onInput: () => update() });
+const delta = slider(ce, { label: 'Difference in means (δ)', min: 0.5, max: 30, step: 0.5, value: 5, fmt: (v) => v.toFixed(1), onInput: () => update() });
+const sd = slider(ce, { label: 'Standard deviation (σ)', min: 1, max: 40, step: 0.5, value: 12, fmt: (v) => v.toFixed(1), sub: 'e.g. systolic blood pressure: σ ≈ 12 mmHg is a common planning value', onInput: () => update() });
+const alpha = slider(cerr, { label: 'α — false-positive rate', min: 0.001, max: 0.2, step: 0.001, value: 0.05, fmt: (v) => v.toFixed(3), onInput: () => update() });
+const power = slider(cerr, { label: 'Power — chance to detect it', min: 0.5, max: 0.99, step: 0.01, value: 0.8, fmt: (v) => pct(v, 0), onInput: () => update() });
+
+function showCtrls() {
+  for (const s of [p1, p2]) s.input.closest('.ctrl').style.display = mode === 'props' ? '' : 'none';
+  for (const s of [delta, sd]) s.input.closest('.ctrl').style.display = mode === 'means' ? '' : 'none';
+}
+showCtrls();
+
+const W = {};
+const tip = tooltip();
+for (const id of ['dist', 'pcurve', 'ncurve']) onResize(document.getElementById(id), (w) => { W[id] = w; update(); });
+
+const nFor = () => (mode === 'props' ? nProportions(p1(), p2(), alpha(), power()) : nMeans(delta(), sd(), alpha(), power()));
+const powFor = (n) => (mode === 'props' ? powerProportions(p1(), p2(), n, alpha()) : powerMeans(delta(), sd(), n, alpha()));
+
+function update() {
+  const n = nFor();
+  const bigN = document.getElementById('n');
+  if (!Number.isFinite(n)) { bigN.textContent = '∞'; document.getElementById('say').textContent = 'No difference to detect.'; return; }
+  bigN.textContent = n.toLocaleString();
+  const effect = mode === 'props' ? `${pct(p1(), 0)} → ${pct(p2(), 0)}` : `a ${delta().toFixed(1)}-unit difference (σ = ${sd().toFixed(1)}, d = ${(delta() / sd()).toFixed(2)})`;
+  document.getElementById('say').innerHTML = `people <b>per group</b> (${(2 * n).toLocaleString()} total) to detect ${effect} with ${pct(power(), 0)} power at α = ${alpha()}.`;
+  document.getElementById('formula').textContent = mode === 'props'
+    ? 'n = [ z₁₋α/₂·√(2p̄(1−p̄)) + z₁₋β·√(p₁(1−p₁) + p₂(1−p₂)) ]² / (p₁ − p₂)²       p̄ = (p₁ + p₂)/2'
+    : 'n = 2σ²·(z₁₋α/₂ + z₁₋β)² / δ²                         Cohen\'s d = δ/σ';
+  drawDist(n); drawPCurve(n); drawNCurve();
+}
+
+function drawDist(n) {
+  const w = W.dist || 700;
+  const { svg, plot } = newChart(w, 240, { t: 14, r: 16, b: 32, l: 16 });
+  const lam = mode === 'props' ? ncp('props', p1(), p2(), n) : ncp('means', delta(), sd(), n);
+  const za = qnorm(1 - alpha() / 2);
+  const lo = -4, hi = Math.max(6, lam + 4);
+  const x = scaleLinear(lo, hi, plot.x0, plot.x1);
+  const dens = (z, m) => Math.exp(-0.5 * (z - m) ** 2) / Math.sqrt(2 * Math.PI);
+  const y = scaleLinear(0, 0.42, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [], xTitle: 'z statistic' });
+  const grid = []; for (let i = 0; i <= 400; i++) grid.push(lo + (hi - lo) * (i / 400));
+  const region = (m, a, b) => grid.filter((z) => z >= a && z <= b).map((z) => [x(z), y(dens(z, m))]);
+  const fill = (pts, c, op) => pts.length && svg.append(el('path', { d: areaPath(pts, y(0)), fill: c, opacity: op }));
+  fill(region(lam, za, hi), 'var(--series-1)', 0.3);
+  fill(region(lam, lo, za), 'var(--series-2)', 0.28);
+  fill(region(0, za, hi), 'var(--series-8)', 0.55);
+  fill(region(0, lo, -za), 'var(--series-8)', 0.55);
+  svg.append(el('path', { class: 'series', d: linePath(grid.map((z) => [x(z), y(dens(z, 0))])), stroke: 'var(--text-secondary)' }));
+  svg.append(el('path', { class: 'series', d: linePath(grid.map((z) => [x(z), y(dens(z, lam))])), stroke: 'var(--series-1)' }));
+  for (const c of [za, -za]) if (c > lo) svg.append(el('line', { x1: x(c), x2: x(c), y1: plot.y0, y2: plot.y1, stroke: 'var(--text-primary)', 'stroke-dasharray': '4 3', opacity: .7 }));
+  svg.append(el('text', { class: 'mark-label', x: x(0), y: y(0.4) - 4, 'text-anchor': 'middle' }, 'no effect'));
+  svg.append(el('text', { class: 'mark-label', x: x(lam), y: y(0.4) - 4, 'text-anchor': 'middle' }, 'real effect'));
+  svg.append(el('text', { class: 'tick', x: x(za) + 5, y: plot.y1 - 10 }, `reject if |z| > ${za.toFixed(2)}`));
+  document.getElementById('dist').replaceChildren(svg);
+}
+document.getElementById('dist-legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--series-8)' }), 'α: false positive']),
+  h('span', {}, [h('i', { style: 'background:var(--series-2);opacity:.6' }), 'β: missed effect']),
+  h('span', {}, [h('i', { style: 'background:var(--series-1);opacity:.6' }), 'power: effect detected']),
+);
+
+function drawPCurve(n) {
+  const w = W.pcurve || 400;
+  const { svg, plot } = newChart(w, 220, { t: 12, r: 14, b: 34, l: 42 });
+  const nMax = Math.max(20, Math.ceil(n * 2.2));
+  const x = scaleLinear(0, nMax, plot.x0, plot.x1);
+  const y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yFmt: (v) => Math.round(v * 100) + '%', xTitle: 'people per group' });
+  const pts = []; const ns = [];
+  for (let i = 0; i <= 100; i++) { const k = Math.max(2, Math.round((nMax * i) / 100)); ns.push(k); pts.push([x(k), y(powFor(k))]); }
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(power()), y2: y(power()), stroke: 'var(--text-faint)', 'stroke-dasharray': '3 3' }));
+  svg.append(el('path', { class: 'series', d: linePath(pts), stroke: 'var(--series-1)' }));
+  svg.append(el('circle', { cx: x(n), cy: y(powFor(n)), r: 5, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  svg.append(el('text', { class: 'mark-label', x: x(n) + 8, y: y(powFor(n)) + 16 }, `n = ${n}`));
+  hoverIndex(svg, plot, scaleLinear(0, 100, plot.x0, plot.x1), 101, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY - 8, `${ns[i]} per group`, [{ label: 'Power', value: pct(powFor(ns[i]), 1), color: 'var(--series-1)' }]);
+  });
+  document.getElementById('pcurve').replaceChildren(svg);
+}
+
+function drawNCurve() {
+  const w = W.ncurve || 400;
+  const { svg, plot } = newChart(w, 220, { t: 12, r: 14, b: 34, l: 48 });
+  let xs, ns, cur, xt, xf;
+  if (mode === 'props') {
+    const base = p1();
+    xs = []; for (let i = 1; i <= 60; i++) { const d = i / 200; if (base + d < 0.99) xs.push(d); }
+    ns = xs.map((d) => nProportions(base, base + d, alpha(), power()));
+    cur = Math.abs(p2() - p1()); xf = (v) => '+' + Math.round(v * 100) + 'pt'; xt = null;
+  } else {
+    xs = []; for (let i = 1; i <= 60; i++) xs.push((i / 60) * 1.5);
+    ns = xs.map((d) => nMeans(d, 1, alpha(), power()));
+    cur = delta() / sd(); xf = (v) => 'd=' + v.toFixed(1);
+  }
+  const x = scaleLinear(0, xs.at(-1), plot.x0, plot.x1);
+  const y = scaleLog(Math.max(2, Math.min(...ns)), Math.max(...ns) * 1.2, plot.y1, plot.y0);
+  const yt = [1, 10, 100, 1000, 10000, 100000].filter((v) => v >= y.domain[0] && v <= y.domain[1]);
+  drawAxes(svg, plot, x, y, { yTicks: yt, xFmt: xf, yFmt: fmt, xTitle: mode === 'props' ? 'difference from control' : 'effect size (Cohen\'s d)' });
+  svg.append(el('path', { class: 'series', d: linePath(xs.map((d, i) => [x(d), y(ns[i])])), stroke: 'var(--series-1)' }));
+  const nc = nFor();
+  if (cur <= xs.at(-1) && Number.isFinite(nc)) svg.append(el('circle', { cx: x(cur), cy: y(Math.max(y.domain[0], nc)), r: 5, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  hoverIndex(svg, plot, scaleLinear(0, xs.length - 1, x(xs[0]), x(xs.at(-1))), xs.length, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY - 8, xf(xs[i]), [{ label: 'n per group', value: ns[i].toLocaleString(), color: 'var(--series-1)' }]);
+  });
+  document.getElementById('ncurve').replaceChildren(svg);
+}
+
+document.getElementById('sim').addEventListener('click', async () => {
+  const out = document.getElementById('sim-out');
+  out.style.display = ''; out.textContent = 'simulating…';
+  await new Promise((r) => setTimeout(r, 20));
+  const n = nFor();
+  if (n > 20000) { out.textContent = 'n is too large to simulate quickly here.'; return; }
+  const emp = mode === 'props' ? simulatePower('props', p1(), p2(), n, alpha(), 1000, Date.now() % 1e6) : simulatePower('means', delta(), sd(), n, alpha(), 1000, Date.now() % 1e6);
+  const se = Math.sqrt(emp * (1 - emp) / 1000);
+  out.innerHTML = `<strong>Simulated power: ${pct(emp, 1)}</strong> (±${pct(1.96 * se, 1)}) from 1,000 fake studies of ${n} per group, vs. ${pct(powFor(n), 1)} from the formula.`;
+});
+
+update();
+</script>
+</body>
+</html>
