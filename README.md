@@ -1,11 +1,12 @@
 # Lab
 
-Thirty-one interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+Thirty-two interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
 
 **Live:** https://parisaetemadi.github.io/test/
 
 | Lab | Topic | What it does |
 |---|---|---|
+| [Evolution](https://parisaetemadi.github.io/test/apps/evolution/) | Physics & nature | A living world: creatures with neural-network brains forage, hunt, breed and mutate. Watch species branch and die out, drop a meteor, and race an ancestor against its descendant. |
 | [Strange Attractors](https://parisaetemadi.github.io/test/apps/attractor/) | Math & art | Pour thousands of particles through the Lorenz butterfly and three other attractors, spin them in 3-D, and watch twin starts split apart. |
 | [Magnet](https://parisaetemadi.github.io/test/apps/ising/) | Physics & nature | Forty thousand tiny magnets copying their neighbours. Cool them past 2.269 and order appears from noise, right on Onsager’s exact curve. |
 | [Bean Machine](https://parisaetemadi.github.io/test/apps/galton/) | Math & art | Drop thousands of balls through pegs. Each bounce is a coin flip, and together they pile into the bell curve. Tilt the board to shift it. |
