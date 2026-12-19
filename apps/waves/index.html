@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ripple Tank — interference and diffraction</title>
+<meta name="description" content="A live 2-D wave simulation. Drop sources, draw walls, and watch the double-slit experiment form its fringes exactly where the formula says.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .stage { position: relative; }
+  #cv { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: var(--radius-sm); background:#000; cursor: crosshair; touch-action: none; image-rendering: auto; }
+  #over { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · waves</div>
+    <h1>Ripple Tank</h1>
+    <p class="lede">Light, sound and water waves all follow one equation. Send waves through two slits and the bright and dark bands appear exactly where a 200-year-old formula predicts.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="btn-row" style="margin-bottom:12px; align-items:center">
+        <div class="chips" id="scenes"></div>
+        <span style="flex:1"></span>
+        <div id="view"></div>
+      </div>
+      <div class="stage">
+        <canvas id="cv" aria-label="Wave tank; click to add a source, drag to draw a wall"></canvas>
+        <svg id="over" aria-hidden="true"></svg>
+      </div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="clear">Clear</button>
+        <span style="flex:1"></span>
+        <span class="hint">Click:</span>
+        <div id="tool"></div>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <label style="display:flex; gap:8px; align-items:center; font-size:13px; color:var(--text-secondary)"><input type="checkbox" id="pred" checked> Show predicted bright fringes</label>
+      </div>
+      <div class="panel">
+        <header><h2>The physics</h2></header>
+        <div class="eq">∂²u/∂t² = c² ∇²u
+bright where  d · sin θ = m λ</div>
+        <p class="note">Each slit becomes a new source (Huygens). Where the two paths differ by a whole number of wavelengths, crests meet crests: bright. Half a wavelength off: dark. Young showed this with light in 1801. The dashed lines are that formula; the colours come from the simulation. In <strong>Waves</strong> view colour is height (<span style="color:var(--critical)">red</span> crests, <span style="color:var(--series-1)">blue</span> troughs); <strong>Brightness</strong> averages the energy over time, which is what a screen would show.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Leapfrog wave solver from waves.mjs on a 200×150 grid; rendered through ImageData with a diverging ramp.
+// - Overlay: predicted fringe directions d·sinθ = mλ from the slit midpoint (double-slit scene only).
+import { mountChrome, slider, segmented, cssVar } from '../../assets/lab.mjs';
+import { el, h } from '../../assets/viz.mjs';
+import { create, step, wallLine, wavelength, fringeAngles, SCENES } from './waves.mjs';
+
+mountChrome('Ripple Tank');
+const $ = (id) => document.getElementById(id);
+const W = 200, H = 150;
+let S, scene = 'Double slit', view = 'waves', I = new Float32Array(200 * 150), playing = true, freq = 0.05, perFrame = 3, tool = 'source', showPred = true;
+const cv = $('cv'), ctx = cv.getContext('2d');
+cv.width = W; cv.height = H;
+const img = ctx.createImageData(W, H);
+
+function load(name) {
+  scene = name;
+  S = create(W, H);
+  SCENES[name](S);
+  S.sources.forEach((s) => { s.freq = freq; });
+  I.fill(0);
+  chips.forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === name)));
+  overlay();
+}
+const chips = Object.keys(SCENES).map((n) => { const b = h('button', { class: 'chip', text: n, onclick: () => load(n) }); $('scenes').append(b); return b; });
+
+slider($('ctl'), { label: 'Frequency', min: 0.02, max: 0.1, step: 0.002, value: freq, fmt: (v) => `λ = ${wavelength(S || create(4, 4), v).toFixed(1)} cells`, onInput: (v) => { freq = v; S.sources.forEach((s) => { s.freq = v; }); overlay(); } });
+slider($('ctl'), { label: 'Speed', min: 1, max: 6, step: 1, value: perFrame, fmt: (v) => v + '×', onInput: (v) => { perFrame = v; } });
+segmented($('view'), [['waves', 'Waves'], ['light', 'Brightness']], view, (v) => { view = v; });
+segmented($('tool'), [['source', 'Add source'], ['wall', 'Draw wall'], ['erase', 'Erase']], tool, (v) => { tool = v; });
+$('pred').onchange = (e) => { showPred = e.target.checked; overlay(); };
+
+const hexRGB = (s) => { const n = parseInt(s.trim().slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function render() {
+  const neg = hexRGB(cssVar('--series-1')), pos = hexRGB(cssVar('--critical')), wall = hexRGB(cssVar('--text-secondary'));
+  const d = img.data;
+  for (let i = 0; i < W * H; i++) {
+    const o = i * 4;
+    if (S.wall[i]) { d[o] = wall[0]; d[o + 1] = wall[1]; d[o + 2] = wall[2]; d[o + 3] = 255; continue; }
+    if (view === 'light') { const a = 1 - Math.exp(-Math.sqrt(I[i]) * 9); d[o] = 255 * a ** 1.4; d[o + 1] = 235 * a ** 1.1; d[o + 2] = 150 * a; d[o + 3] = 255; continue; }
+    const v = Math.max(-1, Math.min(1, S.u[i] * 1.6)), a = Math.abs(v) ** 0.8, c = v < 0 ? neg : pos;
+    d[o] = 8 + c[0] * a; d[o + 1] = 10 + c[1] * a; d[o + 2] = 16 + c[2] * a; d[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function overlay() {
+  const svg = $('over');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.textContent = '';
+  if (!showPred || scene !== 'Double slit') return;
+  const y0 = (H * 0.35) | 0, cx = W / 2, lam = wavelength(S, freq);
+  for (const { m, angle } of fringeAngles(28, lam, 4)) {
+    const L = 140, x1 = cx + Math.sin(angle) * L, y1 = y0 + Math.cos(angle) * L;
+    svg.append(el('line', { x1: cx, y1: y0 + 2, x2: x1, y2: y1, stroke: '#fff', 'stroke-width': 0.5, 'stroke-dasharray': '2 2', opacity: 0.75 }));
+    if (Math.abs(x1 - cx) < W / 2 - 6) svg.append(el('text', { x: cx + Math.sin(angle) * 80 + 4, y: y0 + Math.cos(angle) * 80, 'font-size': 4, fill: '#fff', 'text-anchor': 'middle' }, [`m=${m}`]));
+  }
+}
+
+function frame() {
+  if (playing) {
+    for (let k = 0; k < perFrame; k++) {
+      if (S.rain && Math.random() < 0.04) { const x = 10 + Math.floor(Math.random() * (W - 20)), y = 10 + Math.floor(Math.random() * (H - 20)); S.u[x + y * W] += 4; }
+      step(S);
+      for (let i = 0; i < I.length; i++) I[i] = I[i] * 0.985 + S.u[i] * S.u[i] * 0.015;
+    }
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+let drag = null;
+const cell = (e) => { const r = cv.getBoundingClientRect(); return [Math.floor(((e.clientX - r.left) / r.width) * W), Math.floor(((e.clientY - r.top) / r.height) * H)]; };
+cv.addEventListener('pointerdown', (e) => {
+  const [x, y] = cell(e);
+  cv.setPointerCapture(e.pointerId);
+  if (tool === 'source') {
+    const near = S.sources.findIndex((s) => Math.hypot(s.x - x, s.y - y) < 4);
+    if (near >= 0) S.sources.splice(near, 1); else S.sources.push({ x, y, freq, amp: 1 });
+    S.rain = false;
+  } else drag = [x, y];
+});
+cv.addEventListener('pointermove', (e) => { if (!drag) return; const [x, y] = cell(e); wallLine(S, drag[0], drag[1], x, y, tool === 'wall' ? 1 : 0, 2); drag = [x, y]; });
+cv.addEventListener('pointerup', () => { drag = null; });
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('clear').onclick = () => { S = create(W, H); scene = ''; chips.forEach((c) => c.setAttribute('aria-pressed', 'false')); overlay(); };
+load('Double slit');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

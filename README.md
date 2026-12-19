@@ -1,11 +1,17 @@
 # Lab
 
-Twenty-one interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+Twenty-seven interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
 
 **Live:** https://parisaetemadi.github.io/test/
 
 | Lab | Topic | What it does |
 |---|---|---|
+| [Neural Playground](https://parisaetemadi.github.io/test/apps/neural/) | Algorithms | Build a small neural network and watch it learn to separate dots, one epoch per frame. Every neuron shows what it has learned to see. |
+| [Orbit Sandbox](https://parisaetemadi.github.io/test/apps/gravity/) | Physics & nature | Fling planets into orbit and see where they will go before you let go. Includes the famous figure-eight three-body orbit. |
+| [Ripple Tank](https://parisaetemadi.github.io/test/apps/waves/) | Physics & nature | A live wave tank. Send waves through two slits and the bright bands land exactly where Young’s 1801 formula says. |
+| [Life](https://parisaetemadi.github.io/test/apps/life/) | Math & art | Conway’s Game of Life and four cousin rules. Paint cells, stamp a glider gun and watch one local rule build machines. |
+| [Sort Sounds](https://parisaetemadi.github.io/test/apps/sorting/) | Algorithms | Watch and hear eight sorting algorithms. Each comparison is a tone, and a live count shows why n log n beats n². |
+| [Salesman](https://parisaetemadi.github.io/test/apps/tsp/) | Algorithms | Find a short route through every city with simulated annealing: heat the route, let it make bad moves, then cool it into shape. |
 | [Ink](https://parisaetemadi.github.io/test/apps/fluid/) | Physics & nature | Stir water with your finger and drop ink. A real Navier–Stokes fluid solver (Stam’s stable fluids) runs live, swirls and all. |
 | [Infinite Zoom](https://parisaetemadi.github.io/test/apps/fractal/) | Math & art | Fly into the Mandelbrot set on your GPU. Click any point to follow its orbit and see the Julia set it belongs to. |
 | [Chaos](https://parisaetemadi.github.io/test/apps/chaos/) | Physics & nature | A hundred double pendulums released a billionth of a radian apart. Watch identical starts become total disagreement, and measure how fast. |

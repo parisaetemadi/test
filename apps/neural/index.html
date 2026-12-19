@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neural — watch a network learn</title>
+<meta name="description" content="A small neural network learns to separate two classes in front of you. See every weight, every neuron's view and the loss falling.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .board { display:grid; grid-template-columns: 220px minmax(0,1fr) minmax(0, 360px); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .board { grid-template-columns: 1fr; } }
+  #net { width:100%; display:block; }
+  #out { width:100%; aspect-ratio:1; display:block; border-radius: var(--radius-sm); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .feat { display:flex; flex-direction:column; gap:6px; }
+  .feat label { display:flex; gap:8px; align-items:center; font-size: 13px; font-family: var(--mono); color: var(--text-secondary); cursor:pointer; }
+  .layer-ctl { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size: 13px; color: var(--text-secondary); }
+  .layer-ctl .btn { padding: 4px 10px; }
+  .big { font: 600 28px var(--mono); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Algorithms · machine learning</div>
+    <h1>Neural</h1>
+    <p class="lede">A neural network is just numbers that get nudged until predictions improve. This one has a few dozen. Pick a puzzle, press train, and watch every neuron work out its part.</p>
+  </header>
+
+  <section class="panel">
+    <div class="btn-row" style="align-items:center; margin-bottom:14px">
+      <button class="btn primary" id="play">▶ Train</button>
+      <button class="btn" id="stepb">Step</button>
+      <button class="btn" id="reset">Reset weights</button>
+      <span style="flex:1"></span>
+      <span class="hint">Puzzle</span>
+      <div class="chips" id="data"></div>
+    </div>
+    <div class="board">
+      <div class="grid">
+        <div>
+          <div class="hint" style="margin-bottom:8px">Inputs</div>
+          <div class="feat" id="feats"></div>
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:8px">Hidden layers</div>
+          <div class="layer-ctl" id="layers"></div>
+        </div>
+        <div id="ctl"></div>
+      </div>
+      <div>
+        <svg id="net" role="img" aria-label="Network diagram: neurons show what they detect, lines show weights"></svg>
+        <p class="note" style="margin-top:6px">Each square is one neuron's view of the plane. Lines are weights: <span style="color:var(--series-1)">blue</span> negative, <span style="color:var(--critical)">red</span> positive, thicker = stronger.</p>
+      </div>
+      <div>
+        <canvas id="out" aria-label="Decision map with training points"></canvas>
+        <div style="margin-top:12px" id="st"></div>
+        <div id="loss" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="cols-2 grid" style="margin-top:18px">
+    <div class="panel">
+      <header><h2>What learning means here</h2></header>
+      <div class="eq">hidden:  a = tanh(W·x + b)
+output:  ŷ = σ(W·a + b)
+loss:    −[y log ŷ + (1−y) log(1−ŷ)]
+update:  w ← w − η ∂loss/∂w   (backpropagation)</div>
+      <p class="note">The network starts with random weights. For each batch of 10 points it measures how wrong it was, works backwards through the layers to find how each weight contributed (the chain rule), and moves every weight a little to reduce the error.</p>
+    </div>
+    <div class="panel">
+      <header><h2>Things to try</h2></header>
+      <p class="note" style="margin-top:0">Remove all hidden layers: the network can only draw a straight line, so it fails on everything but the two blobs. On the <strong>circle</strong>, add the x² and y² inputs and a single neuron is enough. The <strong>spiral</strong> needs depth, or the sine inputs. Turn the learning rate up too far and the loss starts to jump around.</p>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+// - Model lives in neural.mjs; this page owns the training loop, the diagram and the decision map.
+// - Diverging blue↔gray↔red encodes signed things (weights, neuron outputs, class probability); classes are blue (0) / red (1).
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, scaleLog, onResize, linePath } from '../../assets/viz.mjs';
+import { FEATURES, dataset, create, forward, featurise, train, loss, accuracy } from './neural.mjs';
+
+mountChrome('Neural');
+const $ = (id) => document.getElementById(id);
+
+let kind = 'circle', feats = ['x', 'y'], hidden = [4, 4], lr = 0.03, noise = 0.1;
+let data = dataset(kind, 300, noise, 2), net, epoch = 0, hist = [], playing = false;
+
+function rebuild() { net = create([feats.length, ...hidden, 1], 7); epoch = 0; hist = []; drawAll(); }
+
+// ---------- controls ----------
+const dataBox = $('data');
+const dataChips = [['gauss', 'Two blobs'], ['circle', 'Circle'], ['xor', 'XOR'], ['spiral', 'Spiral']].map(([k, t]) => {
+  const b = h('button', { class: 'chip', text: t, 'aria-pressed': String(k === kind) });
+  b.onclick = () => { kind = k; data = dataset(kind, 300, noise, 2); dataChips.forEach((c) => c.setAttribute('aria-pressed', String(c === b))); rebuild(); };
+  dataBox.append(b);
+  return b;
+});
+const fBox = $('feats');
+Object.keys(FEATURES).forEach((f) => {
+  const cb = h('input', { type: 'checkbox' });
+  cb.checked = feats.includes(f);
+  cb.onchange = () => {
+    const next = cb.checked ? [...feats, f] : feats.filter((x) => x !== f);
+    if (!next.length) { cb.checked = true; return; }
+    feats = Object.keys(FEATURES).filter((k) => next.includes(k));
+    rebuild();
+  };
+  fBox.append(h('label', {}, [cb, f]));
+});
+function layerCtl() {
+  const box = $('layers');
+  box.textContent = '';
+  box.append(h('button', { class: 'btn', text: '−', 'aria-label': 'Remove layer', onclick: () => { hidden.pop(); layerCtl(); rebuild(); } }));
+  box.append(h('span', { text: `${hidden.length} layer${hidden.length === 1 ? '' : 's'}` }));
+  box.append(h('button', { class: 'btn', text: '+', 'aria-label': 'Add layer', onclick: () => { if (hidden.length < 4) { hidden.push(4); layerCtl(); rebuild(); } } }));
+  hidden.forEach((n, i) => {
+    box.append(h('div', { style: 'width:100%; display:flex; gap:6px; align-items:center; font-family: var(--mono); font-size:12px' }, [
+      `L${i + 1}:`,
+      h('button', { class: 'btn', text: '−', onclick: () => { if (hidden[i] > 1) { hidden[i]--; layerCtl(); rebuild(); } } }),
+      String(n),
+      h('button', { class: 'btn', text: '+', onclick: () => { if (hidden[i] < 8) { hidden[i]++; layerCtl(); rebuild(); } } }),
+    ]));
+  });
+}
+layerCtl();
+slider($('ctl'), { label: 'Learning rate', min: 0.001, max: 0.3, step: 0.001, value: lr, fmt: (v) => v.toFixed(3), onInput: (v) => { lr = v; } });
+slider($('ctl'), { label: 'Noise', min: 0, max: 0.5, step: 0.01, value: noise, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { noise = v; data = dataset(kind, 300, noise, 2); drawAll(); } });
+const st = stats($('st'), [{ key: 'ep', label: 'Epoch' }, { key: 'loss', label: 'Loss' }, { key: 'acc', label: 'Accuracy' }]);
+
+// ---------- drawing ----------
+const hexRGB = (s) => { const n = parseInt(s.trim().slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+let ramp;
+function makeRamp() { ramp = [hexRGB(cssVar('--series-1')), hexRGB(cssVar('--diverge-mid')), hexRGB(cssVar('--critical'))]; }
+function div(t) { // t ∈ [−1, 1]
+  const u = Math.max(-1, Math.min(1, t)), a = ramp[1], b = u < 0 ? ramp[0] : ramp[2], k = Math.abs(u);
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+const G = 28; // grid cells per side for neuron thumbnails and the decision map
+function gridActs() {
+  const all = [];
+  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+    const p = { x: (i + 0.5) / G * 2 - 1, y: 1 - (j + 0.5) / G * 2 };
+    all.push(forward(net, featurise(p, feats)));
+  }
+  return all;
+}
+function thumb(vals, signed) {
+  const c = document.createElement('canvas'); c.width = c.height = G;
+  const x = c.getContext('2d'), im = x.createImageData(G, G);
+  vals.forEach((v, k) => { const [r, g, b] = div(signed ? v : v * 2 - 1); im.data.set([r, g, b, 255], k * 4); });
+  x.putImageData(im, 0, 0);
+  return c.toDataURL();
+}
+
+let netW = 0;
+function drawNet(acts) {
+  if (!netW) return;
+  const svg = $('net');
+  const sizes = [feats.length, ...hidden, 1];
+  const cols = sizes.length, box = Math.min(46, (netW - 40) / (cols * 2.2)), colGap = (netW - box) / Math.max(1, cols - 1);
+  const maxN = Math.max(...sizes), height = Math.max(220, maxN * (box + 14) + 20);
+  svg.setAttribute('viewBox', `0 0 ${netW} ${height}`);
+  svg.style.height = height + 'px';
+  svg.textContent = '';
+  const pos = sizes.map((n, l) => Array.from({ length: n }, (_, i) => [l * colGap, (height - n * (box + 14)) / 2 + i * (box + 14) + 7]));
+  net.layers.forEach((L, l) => L.W.forEach((row, j) => row.forEach((w, k) => {
+    const [x1, y1] = pos[l][k], [x2, y2] = pos[l + 1][j];
+    const [r, g, b] = div(Math.tanh(w));
+    svg.append(el('path', { d: `M${x1 + box} ${y1 + box / 2} C${(x1 + box + x2) / 2} ${y1 + box / 2} ${(x1 + box + x2) / 2} ${y2 + box / 2} ${x2} ${y2 + box / 2}`, fill: 'none', stroke: `rgb(${r | 0},${g | 0},${b | 0})`, 'stroke-width': Math.min(6, 0.4 + Math.abs(w) * 1.6), opacity: 0.85 }));
+  })));
+  sizes.forEach((n, l) => {
+    for (let i = 0; i < n; i++) {
+      const [x, y] = pos[l][i];
+      const vals = acts.map((a) => a[l][i]);
+      const signed = l < sizes.length - 1 && l > 0 ? true : l === 0;
+      const lo = l === 0 ? Math.max(...vals.map(Math.abs)) || 1 : 1;
+      const img = thumb(l === 0 ? vals.map((v) => v / lo) : vals, signed);
+      svg.append(el('image', { href: img, x, y, width: box, height: box, preserveAspectRatio: 'none', style: 'image-rendering: pixelated' }));
+      svg.append(el('rect', { x, y, width: box, height: box, rx: 4, fill: 'none', stroke: cssVar('--line') }));
+      if (l === 0) svg.append(el('text', { x: x - 6, y: y + box / 2 + 4, 'text-anchor': 'end', 'font-size': 11, fill: cssVar('--text-faint') }, [feats[i]]));
+    }
+  });
+}
+
+function drawOut(acts) {
+  const cv = $('out'), w = cv.clientWidth, dpr = devicePixelRatio || 1;
+  if (!w) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = cv.height = Math.round(w * dpr); }
+  const ctx = cv.getContext('2d');
+  const off = document.createElement('canvas'); off.width = off.height = G;
+  const ox = off.getContext('2d'), im = ox.createImageData(G, G);
+  acts.forEach((a, k) => { const p = a.at(-1)[0], [r, g, b] = div((p * 2 - 1) * 0.55); im.data.set([r, g, b, 255], k * 4); });
+  ox.putImageData(im, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = w / 2;
+  for (const p of data) {
+    ctx.beginPath(); ctx.arc((p.x + 1) * s, (1 - p.y) * s, 3.6, 0, 7);
+    ctx.fillStyle = p.label ? cssVar('--critical') : cssVar('--series-1');
+    ctx.strokeStyle = cssVar('--text-primary'); ctx.lineWidth = 1.2;
+    ctx.fill(); ctx.stroke();
+  }
+}
+
+let lossW = 0;
+function drawLoss() {
+  if (!lossW) return;
+  const box = $('loss'); box.textContent = '';
+  const { svg, plot } = newChart(lossW, 110, { t: 8, r: 8, b: 24, l: 40 });
+  const n = Math.max(20, hist.length);
+  const x = scaleLinear(0, n, plot.x0, plot.x1), y = scaleLog(0.005, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [0.01, 0.1, 1], yFmt: (v) => String(v), xTicks: [0, n], xFmt: (v) => v + ' ep' });
+  if (hist.length > 1) svg.append(el('path', { d: linePath(hist.map((v, i) => [x(i), y(Math.max(0.005, Math.min(1, v)))])), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+  svg.append(el('text', { x: plot.x1, y: plot.y1 - 5, 'text-anchor': 'end', 'font-size': 11, fill: cssVar('--text-faint') }, ['loss (log scale)']));
+  box.append(svg);
+}
+
+function drawAll() {
+  const acts = gridActs();
+  drawNet(acts); drawOut(acts); drawLoss();
+  st.set('ep', String(epoch));
+  st.set('loss', loss(net, data, feats).toFixed(3));
+  st.set('acc', Math.round(accuracy(net, data, feats) * 100) + '%');
+}
+
+function trainEpoch() {
+  hist.push(train(net, data, feats, { lr, seed: epoch }));
+  epoch++;
+}
+let last = 0;
+function loop(t) {
+  if (playing) {
+    const per = 1;
+    for (let k = 0; k < per; k++) trainEpoch();
+    if (t - last > 60) { drawAll(); last = t; }
+  }
+  requestAnimationFrame(loop);
+}
+
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Train'; };
+$('stepb').onclick = () => { trainEpoch(); drawAll(); };
+$('reset').onclick = rebuild;
+makeRamp();
+onResize($('net'), (w) => { netW = w; if (net) drawAll(); });
+onResize($('loss'), (w) => { lossW = w; if (net) drawLoss(); });
+new ResizeObserver(() => net && drawAll()).observe($('out'));
+window.addEventListener('themechange', () => { makeRamp(); drawAll(); });
+rebuild();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

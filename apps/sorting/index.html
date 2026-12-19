@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sort Sounds — hear algorithms think</title>
+<meta name="description" content="Watch and hear eight sorting algorithms work. Every comparison is a tone. Bubble sort hums for ages; merge sort sweeps through in a few seconds.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 2 / 1; display: block; border-radius: var(--radius-sm); background: var(--surface-0); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .lbl { font-size: 12px; color: var(--text-faint); margin: 10px 0 6px; }
+  .legend { display:flex; gap:14px; font-size:12px; color: var(--text-secondary); margin-top:8px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Algorithms · sorting</div>
+    <h1>Sort Sounds</h1>
+    <p class="lede">Eight ways to put things in order. Each bar is a number; each comparison plays a tone at its height. Listen to bubble sort grind, then hear merge sort finish in a fraction of the steps.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="chips" id="algos"></div>
+      <canvas id="cv" style="margin-top:12px" aria-label="Bars being sorted"></canvas>
+      <div class="legend"><span><i style="background:var(--series-2)"></i>compared</span><span><i style="background:var(--series-3)"></i>written</span><span><i style="background:var(--text-primary)"></i>✓ sorted</span></div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="go">▶ Sort</button>
+        <button class="btn" id="shuffle">New input</button>
+        <span style="flex:1"></span>
+        <label style="display:flex; gap:8px; align-items:center; font-size:13px; color:var(--text-secondary)"><input type="checkbox" id="snd" checked> Sound</label>
+      </div>
+      <div id="st" style="margin-top:12px"></div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div class="lbl">Input</div>
+        <div id="kind"></div>
+        <div style="margin-top:12px" id="ctl"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Steps to sort this input</h2></header>
+        <div id="race"></div>
+        <p class="note">Comparisons plus writes, counted by running each algorithm on the same numbers. Try “Sorted” and “Few values”: the ranking changes. Radix never compares at all; it reads digits.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Replays the event stream from sorting.mjs: `speed` events per frame; tones via one Web Audio oscillator per event (short, quiet).
+// - Side chart counts steps for all eight algorithms on the current input, so the sound has a number next to it.
+import { mountChrome, slider, segmented, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { el, h, newChart, scaleLinear, onResize } from '../../assets/viz.mjs';
+import { ALGOS, run, makeInput } from './sorting.mjs';
+
+mountChrome('Sort Sounds');
+const $ = (id) => document.getElementById(id);
+let algo = 'Merge', kind = 'random', n = 96, speed = 4, input, arr, gen = null, hl = {}, done = 0, cmp = 0, set = 0, seed = 7, audio = null, sound = true;
+const cv = $('cv'), ctx = cv.getContext('2d');
+const st = stats($('st'), [{ key: 'cmp', label: 'Comparisons' }, { key: 'set', label: 'Writes' }, { key: 'big', label: 'Grows like' }]);
+
+const chips = Object.keys(ALGOS).map((k) => { const b = h('button', { class: 'chip', text: k, onclick: () => { algo = k; reset(); } }); $('algos').append(b); return b; });
+segmented($('kind'), [['random', 'Random'], ['nearly', 'Nearly sorted'], ['reversed', 'Reversed'], ['few', 'Few values']], kind, (v) => { kind = v; fresh(); });
+slider($('ctl'), { label: 'Items', min: 16, max: 400, step: 8, value: n, onInput: (v) => { n = v; fresh(); } });
+slider($('ctl'), { label: 'Speed', min: 1, max: 60, step: 1, value: speed, fmt: (v) => v + ' steps/frame', onInput: (v) => { speed = v; } });
+$('snd').onchange = (e) => { sound = e.target.checked; };
+
+function fresh() { input = makeInput(kind, n, rng(seed)); reset(); drawRace(); }
+function reset() {
+  arr = input.slice(); gen = null; hl = {}; done = 0; cmp = 0; set = 0;
+  chips.forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === algo)));
+  $('go').textContent = '▶ Sort'; st.set('big', ALGOS[algo].big); drawRace();
+}
+
+function tone(v) {
+  if (!sound || !audio) return;
+  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.type = 'triangle'; o.frequency.value = 160 + (v / n) * 1100;
+  g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.07);
+}
+
+let W = 0, H = 0;
+new ResizeObserver(() => { const r = cv.getBoundingClientRect(); const d = window.devicePixelRatio || 1; W = cv.width = Math.round(r.width * d); H = cv.height = Math.round(r.height * d); }).observe(cv);
+function draw() {
+  if (!W) return;
+  ctx.fillStyle = cssVar('--surface-0'); ctx.fillRect(0, 0, W, H);
+  const bw = W / arr.length, max = Math.max(...arr), gap = bw > 4 ? 1 : 0;
+  const base = cssVar('--seq-500'), c2 = cssVar('--series-2'), c3 = cssVar('--series-3'), ok = cssVar('--text-primary');
+  for (let i = 0; i < arr.length; i++) {
+    const hgt = (arr[i] / max) * (H - 6);
+    ctx.fillStyle = i < done ? ok : hl[i] === 'cmp' ? c2 : hl[i] === 'set' ? c3 : base;
+    ctx.fillRect(i * bw + gap, H - hgt, Math.max(1, bw - 2 * gap), hgt);
+  }
+}
+
+let raceW = 0;
+function drawRace() {
+  if (!raceW || !input) return;
+  const rows = Object.entries(ALGOS).map(([k, a]) => { const r = run(a.fn, input); return { k, v: r.cmp + r.set }; });
+  const box = $('race'); box.textContent = '';
+  const rh = 24, { svg, plot } = newChart(raceW, rows.length * rh + 8, { t: 4, r: 52, b: 4, l: 72 });
+  const x = scaleLinear(0, Math.max(...rows.map((r) => r.v)), plot.x0, plot.x1);
+  rows.forEach((r, i) => {
+    const y = plot.y0 + i * rh, on = r.k === algo;
+    svg.append(el('text', { x: plot.x0 - 8, y: y + 15, 'text-anchor': 'end', 'font-size': 12, fill: cssVar(on ? '--text-primary' : '--text-secondary'), 'font-weight': on ? 600 : 400 }, [r.k]));
+    svg.append(el('rect', { x: plot.x0, y: y + 4, width: Math.max(2, x(r.v) - plot.x0), height: rh - 8, rx: 3, fill: cssVar('--series-1'), opacity: on ? 1 : 0.45 }));
+    svg.append(el('text', { x: x(r.v) + 6, y: y + 15, 'font-size': 11, fill: cssVar('--text-secondary') }, [r.v.toLocaleString()]));
+  });
+  box.append(svg);
+}
+onResize($('race'), (w) => { raceW = w; drawRace(); });
+
+function frame() {
+  if (gen) {
+    hl = {};
+    for (let k = 0; k < speed; k++) {
+      const e = gen.next();
+      if (e.done) { gen = null; done = 0; $('go').textContent = '↻ Again'; break; }
+      const ev = e.value;
+      if (ev.op === 'cmp') { cmp++; hl[ev.i] = hl[ev.j] = 'cmp'; if (k === 0) tone(arr[ev.i]); }
+      else { set++; arr[ev.i] = ev.v; hl[ev.i] = 'set'; if (k === 0) tone(ev.v); }
+    }
+  } else if (done && done < arr.length) { const d0 = done; done = Math.min(arr.length, done + Math.ceil(arr.length / 40)); tone(arr[d0]); }
+  if (!gen && done === 0 && cmp + set > 0) { done = 1; hl = {}; }
+  st.set('cmp', cmp.toLocaleString()); st.set('set', set.toLocaleString());
+  draw();
+  requestAnimationFrame(frame);
+}
+
+$('go').onclick = () => {
+  audio ||= new AudioContext();
+  if (gen) { gen = null; $('go').textContent = '▶ Sort'; return; }
+  if (cmp + set > 0) reset();
+  gen = ALGOS[algo].fn(arr); $('go').textContent = '■ Stop';
+};
+$('shuffle').onclick = () => { seed++; fresh(); };
+window.addEventListener('themechange', () => drawRace());
+fresh();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

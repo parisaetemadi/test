@@ -7,6 +7,36 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'neural', title: 'Neural Playground', group: 'Algorithms', art: 'neural',
+    blurb: 'Build a small neural network and watch it learn to separate dots, one epoch per frame. Every neuron shows what it has learned to see.',
+    tags: ['neural networks', 'backpropagation', 'live training'],
+  },
+  {
+    slug: 'gravity', title: 'Orbit Sandbox', group: 'Physics & nature', art: 'gravity',
+    blurb: 'Fling planets into orbit and see where they will go before you let go. Includes the famous figure-eight three-body orbit.',
+    tags: ['n-body', 'orbits', 'Newton'],
+  },
+  {
+    slug: 'waves', title: 'Ripple Tank', group: 'Physics & nature', art: 'waves',
+    blurb: 'A live wave tank. Send waves through two slits and the bright bands land exactly where Young’s 1801 formula says.',
+    tags: ['wave equation', 'double slit', 'interference'],
+  },
+  {
+    slug: 'life', title: 'Life', group: 'Math & art', art: 'life',
+    blurb: 'Conway’s Game of Life and four cousin rules. Paint cells, stamp a glider gun and watch one local rule build machines.',
+    tags: ['cellular automata', 'emergence', 'Conway'],
+  },
+  {
+    slug: 'sorting', title: 'Sort Sounds', group: 'Algorithms', art: 'sorting',
+    blurb: 'Watch and hear eight sorting algorithms. Each comparison is a tone, and a live count shows why n log n beats n².',
+    tags: ['sorting', 'complexity', 'sound'],
+  },
+  {
+    slug: 'tsp', title: 'Salesman', group: 'Algorithms', art: 'tsp',
+    blurb: 'Find a short route through every city with simulated annealing: heat the route, let it make bad moves, then cool it into shape.',
+    tags: ['travelling salesman', 'simulated annealing', 'optimisation'],
+  },
+  {
     slug: 'fluid', title: 'Ink', group: 'Physics & nature', art: 'fluid',
     blurb: 'Stir water with your finger and drop ink. A real Navier–Stokes fluid solver (Stam’s stable fluids) runs live, swirls and all.',
     tags: ['fluid dynamics', 'Navier–Stokes', 'interactive'],
