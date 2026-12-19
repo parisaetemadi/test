@@ -7,6 +7,11 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'synth', title: 'Patchbay', group: 'Sound', art: 'synth',
+    blurb: 'A modular synthesizer: drag cables between oscillators, filters, envelopes and a step sequencer. See every waveform, filter curve and spectrum live, and share a patch as a link.',
+    tags: ['synthesis', 'Web Audio', 'signal processing'],
+  },
+  {
     slug: 'evolution', title: 'Evolution', group: 'Physics & nature', art: 'evolution',
     blurb: 'A living world: creatures with neural-network brains forage, hunt, breed and mutate. Watch species branch and die out, drop a meteor, and race an ancestor against its descendant.',
     tags: ['artificial life', 'natural selection', 'neural networks'],
