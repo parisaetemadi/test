@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink — a real fluid you can stir</title>
+<meta name="description" content="Drag through water and drop ink. Stam's stable-fluids method solves the Navier–Stokes equations live in your browser.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 1 / 1; max-height: 78vh; display: block; margin: 0 auto; border-radius: var(--radius-sm); background: #000; cursor: crosshair; touch-action: none; image-rendering: auto; }
+  .stage { position: relative; }
+  .hint-over { position:absolute; left:12px; top:12px; font-size:12px; color:#ddd; background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 999px; pointer-events:none; transition: opacity .6s; }
+  .swatches { display:flex; gap:8px; flex-wrap: wrap; }
+  .swatches button { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .swatches button[aria-pressed="true"] { border-color: var(--text-primary); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · fluid dynamics</div>
+    <h1>Ink</h1>
+    <p class="lede">Drag through the water to stir it and drop ink. The swirls aren't drawn by hand: they come from the Navier–Stokes equations, solved 60 times a second.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="stage">
+        <canvas id="cv" aria-label="Fluid simulation; drag to stir and add ink"></canvas>
+        <div class="hint-over" id="hint">drag to stir</div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="clear">Clear</button>
+        <button class="btn" id="storm">Storm</button>
+        <button class="btn" id="view">Show: ink</button>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Ink colour</h2></header>
+        <div class="swatches" id="sw"></div>
+        <div style="margin-top:14px" id="ctl"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The equations</h2></header>
+        <div class="eq">∂u/∂t = −(u·∇)u − ∇p + ν∇²u + f
+∇·u = 0
+∂ρ/∂t = −(u·∇)ρ + κ∇²ρ</div>
+        <p class="note">u is velocity, p pressure, ν viscosity, ρ the ink. Each frame: push (your drag is f), let it spread (diffusion), carry everything along the flow (advection), then remove any compression (projection), because water can't be squeezed. Method: Stam, <em>Stable Fluids</em>, SIGGRAPH 1999, with vorticity confinement from Fedkiw, Stam &amp; Jensen 2001.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - 128² stable-fluids grid; pointer drags add Gaussian velocity + dye splats; render dye (or vorticity) to an ImageData.
+// - Ink colours are the categorical series hues; vorticity view uses the diverging blue↔gray↔red ramp (signed spin).
+import { mountChrome, slider, cssVar } from '../../assets/lab.mjs';
+import { h } from '../../assets/viz.mjs';
+import { create, step, splat } from './fluid.mjs';
+
+mountChrome('Ink');
+const $ = (id) => document.getElementById(id);
+const N = 128;
+let F = create(N);
+const cv = $('cv'), ctx = cv.getContext('2d');
+cv.width = cv.height = N;
+const img = ctx.createImageData(N, N);
+
+let opts = { visc: 0, diff: 0, fade: 0.996, vort: 12, iters: 16 };
+let playing = true, view = 'ink', colorIdx = 0, auto = true;
+const ctl = $('ctl');
+slider(ctl, { label: 'Swirl (vorticity)', min: 0, max: 40, step: 1, value: opts.vort, onInput: (v) => { opts.vort = v; } });
+slider(ctl, { label: 'Viscosity', min: 0, max: 0.0005, step: 0.00001, value: 0, fmt: (v) => (v === 0 ? 'water-thin' : v < 0.0001 ? 'oil' : 'honey'), onInput: (v) => { opts.visc = v; } });
+slider(ctl, { label: 'Ink lasts', min: 0.98, max: 1, step: 0.001, value: opts.fade, fmt: (v) => (v >= 0.9995 ? 'forever' : Math.round(-1 / 60 / Math.log(v)) + ' s'), onInput: (v) => { opts.fade = v; } });
+slider(ctl, { label: 'Brush size', min: 0.01, max: 0.08, step: 0.005, value: 0.03, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { brush = v; } });
+let brush = 0.03;
+
+const hexRGB = (s) => { const n = parseInt(s.trim().slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+const swatchVars = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', 'rainbow'];
+const sw = $('sw');
+const swBtns = swatchVars.map((v, i) => {
+  const b = h('button', { 'aria-label': v === 'rainbow' ? 'Cycle colours' : 'Ink colour ' + (i + 1), 'aria-pressed': String(i === 5), style: v === 'rainbow' ? 'background: conic-gradient(var(--series-1), var(--series-2), var(--series-3), var(--series-4), var(--series-5), var(--series-1))' : `background: var(${v})` });
+  b.onclick = () => { colorIdx = i; swBtns.forEach((x, k) => x.setAttribute('aria-pressed', String(k === i))); };
+  sw.append(b);
+  return b;
+});
+colorIdx = 5;
+let cycle = 0;
+function inkColor() {
+  if (colorIdx < 5) return hexRGB(cssVar(swatchVars[colorIdx]));
+  cycle = (cycle + 0.004) % 5;
+  const a = hexRGB(cssVar(swatchVars[Math.floor(cycle)])), b = hexRGB(cssVar(swatchVars[(Math.floor(cycle) + 1) % 5])), u = cycle % 1;
+  return a.map((v, k) => v + (b[k] - v) * u);
+}
+
+let last = null;
+const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+cv.addEventListener('pointerdown', (e) => { last = pos(e); cv.setPointerCapture(e.pointerId); auto = false; $('hint').style.opacity = 0; });
+cv.addEventListener('pointermove', (e) => {
+  if (!last) return;
+  const p = pos(e), dx = p[0] - last[0], dy = p[1] - last[1];
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.01));
+  const col = inkColor().map((c) => c * 0.9);
+  for (let k = 1; k <= steps; k++) splat(F, last[0] + (dx * k) / steps, last[1] + (dy * k) / steps, dx * 40, dy * 40, col, brush);
+  last = p;
+});
+cv.addEventListener('pointerup', () => { last = null; });
+
+// Idle demo: two orbiting jets until the user touches the canvas.
+let tt = 0;
+function demo() {
+  tt += 0.016;
+  for (const s of [0, Math.PI]) {
+    const a = tt * 0.7 + s, x = 0.5 + Math.cos(a) * 0.22, y = 0.5 + Math.sin(a) * 0.22;
+    splat(F, x, y, -Math.sin(a) * 0.9, Math.cos(a) * 0.9, inkColor().map((c) => c * 0.35), 0.025);
+  }
+}
+
+function render() {
+  const d = img.data, W = N + 2;
+  if (view === 'ink') {
+    const [r, g, b] = F.dye;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const id = i + 1 + W * (j + 1), o = (i + N * j) * 4;
+      d[o] = Math.min(255, r[id] * 255); d[o + 1] = Math.min(255, g[id] * 255); d[o + 2] = Math.min(255, b[id] * 255); d[o + 3] = 255;
+    }
+  } else {
+    const neg = hexRGB(cssVar('--series-1')), mid = hexRGB(cssVar('--diverge-mid')), pos2 = hexRGB(cssVar('--critical'));
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const id = i + 1 + W * (j + 1), o = (i + N * j) * 4;
+      const c = 0.5 * N * ((F.v[id + 1] - F.v[id - 1]) - (F.u[id + W] - F.u[id - W]));
+      const t = Math.max(-1, Math.min(1, c / 30)), a = Math.abs(t);
+      const end = t < 0 ? neg : pos2;
+      for (let k = 0; k < 3; k++) d[o + k] = 255 * (mid[k] * 0.15 * (1 - a) + end[k] * a);
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function frame() {
+  if (playing) {
+    if (auto) demo();
+    step(F, 0.016, opts);
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('clear').onclick = () => { F = create(N); auto = false; };
+$('storm').onclick = () => {
+  for (let k = 0; k < 14; k++) {
+    const x = 0.15 + Math.random() * 0.7, y = 0.15 + Math.random() * 0.7, a = Math.random() * 6.28;
+    splat(F, x, y, Math.cos(a) * 4, Math.sin(a) * 4, hexRGB(cssVar(swatchVars[k % 5])).map((c) => c * 0.9), 0.04);
+  }
+};
+$('view').onclick = (e) => { view = view === 'ink' ? 'spin' : 'ink'; e.target.textContent = 'Show: ' + (view === 'ink' ? 'ink' : 'spin (vorticity)'); };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Epicycles — draw anything with spinning circles</title>
+<meta name="description" content="Draw a shape and watch a chain of spinning circles redraw it. The Fourier transform, made visible.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 16 / 10; display: block; border-radius: var(--radius-sm); background: var(--surface-0); cursor: crosshair; touch-action: none; }
+  .stage { position: relative; }
+  .hint-over { position:absolute; left:50%; top:50%; transform: translate(-50%,-50%); font-size:15px; color: var(--text-secondary); background: var(--surface-2); padding: 8px 16px; border-radius: 999px; pointer-events:none; transition: opacity .4s; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .multiples { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:10px; }
+  .multiples figure { margin:0; background: var(--surface-2); border-radius: var(--radius-sm); padding: 8px; }
+  .multiples svg { width:100%; aspect-ratio: 1; display:block; }
+  .multiples figcaption { font-size:12px; color: var(--text-faint); text-align:center; margin-top:4px; }
+  @media (max-width: 640px) { .multiples { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math &amp; art · Fourier series</div>
+    <h1>Epicycles</h1>
+    <p class="lede">Any closed drawing can be rebuilt from circles, each spinning at a whole-number speed and stacked tip to tail. Draw something and watch it come back.</p>
+  </header>
+
+  <section class="panel">
+    <div class="stage">
+      <canvas id="cv" aria-label="Drawing canvas with Fourier epicycles"></canvas>
+      <div class="hint-over" id="hint">✎ draw one closed shape here</div>
+    </div>
+    <div class="btn-row" style="margin-top:12px; align-items:center">
+      <div class="chips" id="shapes"></div>
+      <span style="flex:1"></span>
+      <button class="btn" id="circles-btn">Circles: on</button>
+      <button class="btn primary" id="play">❚❚ Pause</button>
+    </div>
+  </section>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px; margin-top:18px">
+    <section class="grid">
+      <div class="panel">
+        <header><h2>More circles, more detail</h2><span class="hint">same drawing, first N circles</span></header>
+        <div class="multiples" id="mult"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Circle sizes</h2><span class="hint">radius of every circle, largest first (log scale)</span></header>
+        <div id="spec"></div>
+        <p class="note">Sharp corners need many small circles; smooth curves need few. The bars you use are blue; the rest are gray.</p>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st" style="margin-top:10px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The idea</h2></header>
+        <div class="eq">z(t) = Σ c_k · e^{2πi k t}
+c_k = (1/N) Σ z_n · e^{−2πi k n / N}</div>
+        <p class="note">Treat each point of the drawing as a complex number. The discrete Fourier transform turns N points into N circles: c_k's size is the radius, its angle is the starting position, and k is how many turns it makes per loop. Using every circle redraws the shape exactly.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Drawing → resample to N evenly spaced points → DFT → chained circles animated over one loop.
+// - Small multiples show reconstructions with 1, 5, 20, all circles; spectrum shows which terms are in use.
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, scaleLog, onResize, linePath, pct } from '../../assets/viz.mjs';
+import { resample, dft, chain, reconstruct, energyShare, SHAPES } from './fourier.mjs';
+
+mountChrome('Epicycles');
+const $ = (id) => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const NPTS = 256;
+
+let pts = [], terms = [], count = 15, speed = 1, playing = true, showCircles = true, t = 0, trace = [];
+
+const ctl = $('ctl');
+const cS = slider(ctl, { label: 'Circles used', min: 1, max: NPTS, step: 1, value: count, onInput: (v) => { count = v; trace = []; drawSide(); } });
+slider(ctl, { label: 'Speed', min: 0.2, max: 3, step: 0.1, value: 1, fmt: (v) => v.toFixed(1) + '×', onInput: (v) => { speed = v; } });
+const st = stats($('st'), [{ key: 'share', label: 'Shape captured' }, { key: 'n', label: 'Circles' }]);
+
+function load(raw) {
+  pts = resample(raw, NPTS);
+  terms = dft(pts);
+  t = 0; trace = [];
+  drawSide();
+}
+
+const shapes = $('shapes');
+const chipEls = Object.keys(SHAPES).map((k) => {
+  const b = h('button', { class: 'chip', text: k[0].toUpperCase() + k.slice(1), 'aria-pressed': String(k === 'star') });
+  b.onclick = () => { chipEls.forEach((c) => c.setAttribute('aria-pressed', String(c === b))); $('hint').style.opacity = 0; load(SHAPES[k]()); };
+  shapes.append(b);
+  return b;
+});
+
+function geom() {
+  const w = cv.clientWidth, hh = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
+  return { w, h: hh, dpr, s: Math.min(w, hh) * 0.4, ox: w / 2, oy: hh / 2 };
+}
+
+let drawing = null;
+cv.addEventListener('pointerdown', (e) => {
+  const g = geom(), r = cv.getBoundingClientRect();
+  drawing = [[(e.clientX - r.left - g.ox) / g.s, (e.clientY - r.top - g.oy) / g.s]];
+  cv.setPointerCapture(e.pointerId);
+  $('hint').style.opacity = 0;
+  chipEls.forEach((c) => c.setAttribute('aria-pressed', 'false'));
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!drawing) return;
+  const g = geom(), r = cv.getBoundingClientRect();
+  const p = [(e.clientX - r.left - g.ox) / g.s, (e.clientY - r.top - g.oy) / g.s];
+  const last = drawing.at(-1);
+  if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.004) drawing.push(p);
+});
+cv.addEventListener('pointerup', () => {
+  if (drawing && drawing.length > 8) {
+    // Centre and scale the drawing to fit.
+    const xs = drawing.map((p) => p[0]), ys = drawing.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 || 1;
+    load(drawing.map(([x, y]) => [(x - cx) / span, (y - cy) / span]));
+  }
+  drawing = null;
+});
+
+function frame() {
+  const g = geom();
+  ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  ctx.clearRect(0, 0, g.w, g.h);
+  const X = (p) => g.ox + p[0] * g.s, Y = (p) => g.oy + p[1] * g.s;
+  if (drawing) {
+    ctx.strokeStyle = cssVar('--text-primary'); ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    ctx.beginPath(); drawing.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p)))); ctx.stroke();
+    return requestAnimationFrame(frame);
+  }
+  if (!terms.length) return requestAnimationFrame(frame);
+  ctx.strokeStyle = cssVar('--line'); ctx.lineWidth = 1;
+  ctx.setLineDash([3, 4]);
+  ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p)))); ctx.closePath(); ctx.stroke();
+  ctx.setLineDash([]);
+  const j = chain(terms, t, count);
+  if (showCircles) {
+    ctx.lineWidth = 1;
+    for (let i = 1; i < j.length; i++) {
+      const r = terms[i - 1].amp * g.s;
+      if (r < 0.6) continue;
+      ctx.strokeStyle = cssVar('--text-faint');
+      ctx.globalAlpha = Math.min(0.6, 0.15 + r / 120);
+      ctx.beginPath(); ctx.arc(X(j[i - 1]), Y(j[i - 1]), r, 0, 7); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = cssVar('--text-secondary');
+    ctx.beginPath(); j.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p)))); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  const tip = j.at(-1);
+  trace.push(tip);
+  if (trace.length > 600) trace.shift();
+  ctx.strokeStyle = cssVar('--series-1'); ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); trace.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p)))); ctx.stroke();
+  ctx.fillStyle = cssVar('--series-1');
+  ctx.beginPath(); ctx.arc(X(tip), Y(tip), 4, 0, 7); ctx.fill();
+  if (playing) {
+    t += 0.0025 * speed;
+    if (t >= 1) { t -= 1; }
+    while (trace.length > 0.98 / (0.0025 * speed)) trace.shift();
+  }
+  requestAnimationFrame(frame);
+}
+
+let specW = 0;
+function drawSide() {
+  st.set('share', terms.length ? (energyShare(terms, count) * 100).toFixed(2) + '%' : '—');
+  st.set('n', String(count));
+  const mult = $('mult');
+  mult.textContent = '';
+  const ns = [1, 5, 20, count];
+  ns.forEach((n, i) => {
+    const svg = el('svg', { viewBox: '-1.25 -1.25 2.5 2.5', role: 'img', 'aria-label': `Shape rebuilt from ${n} circles` });
+    svg.append(el('path', { d: linePath(pts) + 'Z', fill: 'none', stroke: cssVar('--line'), 'stroke-width': 0.02, 'stroke-dasharray': '0.04 0.05' }));
+    if (terms.length) svg.append(el('path', { d: linePath(reconstruct(terms, n, 300)) + 'Z', fill: 'none', stroke: cssVar('--series-1'), 'stroke-width': 0.04, 'stroke-linejoin': 'round' }));
+    mult.append(h('figure', {}, [svg, h('figcaption', { text: i === 3 ? `${n} (your slider)` : `${n} circle${n > 1 ? 's' : ''}` })]));
+  });
+  if (!specW || !terms.length) return;
+  const box = $('spec');
+  box.textContent = '';
+  const show = Math.min(120, terms.length);
+  const { svg, plot } = newChart(specW, 170, { t: 10, r: 10, b: 30, l: 44 });
+  const x = scaleLinear(0, show, plot.x0, plot.x1);
+  const minA = Math.max(1e-5, terms[show - 1].amp);
+  const y = scaleLog(minA, terms[0].amp * 1.2, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [1, 20, 40, 60, 80, 100, 120].filter((v) => v <= show), yTicks: [1e-4, 1e-3, 1e-2, 1e-1, 1].filter((v) => v >= minA && v <= terms[0].amp * 1.2), yFmt: (v) => String(v), xTitle: 'circle rank' });
+  const bw = Math.max(1, (plot.x1 - plot.x0) / show - 1);
+  for (let i = 0; i < show; i++) {
+    const a = Math.max(minA, terms[i].amp);
+    svg.append(el('rect', { x: x(i), y: y(a), width: bw, height: plot.y1 - y(a), fill: i < count ? cssVar('--series-1') : cssVar('--surface-3'), rx: 1 }));
+  }
+  box.append(svg);
+}
+onResize($('spec'), (w) => { specW = w; drawSide(); });
+
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('circles-btn').onclick = (e) => { showCircles = !showCircles; e.target.textContent = 'Circles: ' + (showCircles ? 'on' : 'off'); };
+window.addEventListener('themechange', drawSide);
+load(SHAPES.star());
+$('hint').style.opacity = 0;
+setTimeout(() => { $('hint').style.opacity = 1; setTimeout(() => { $('hint').style.opacity = 0; }, 2600); }, 400);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flock — three rules, one murmuration</title>
+<meta name="description" content="Hundreds of birds following three local rules form a flock with no leader. Tune the rules, release a hawk, watch order appear.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: var(--radius-sm); background: var(--surface-0); cursor: none; touch-action: none; }
+  .stage { position: relative; }
+  .hint-over { position:absolute; left:12px; top:12px; font-size:12px; color: var(--text-secondary); background: var(--surface-2); padding: 4px 10px; border-radius: 999px; pointer-events:none; }
+  .rules { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+  .rule svg { width: 100%; aspect-ratio: 1.4; display:block; background: var(--surface-2); border-radius: var(--radius-sm); }
+  .rule h3 { font-size: 14px; margin: 8px 0 2px; }
+  .rule p { font-size: 12.5px; color: var(--text-secondary); margin: 0; }
+  @media (max-width: 640px) { .rules { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Nature · emergence</div>
+    <h1>Flock</h1>
+    <p class="lede">No bird leads and none sees the whole flock. Each one only looks at its neighbours and follows three rules. Move your mouse over the sky to become a hawk.</p>
+  </header>
+
+  <section class="panel">
+    <div class="stage">
+      <canvas id="cv" aria-label="Animated flock of birds; your pointer is a predator"></canvas>
+      <div class="hint-over">your pointer is the hawk</div>
+    </div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn primary" id="play">❚❚ Pause</button>
+      <button class="btn" id="scatter">Scatter</button>
+      <button class="btn" id="auto">Auto-hawk: off</button>
+    </div>
+  </section>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px; margin-top:18px">
+    <section class="grid">
+      <div class="panel">
+        <header><h2>Order from nothing</h2><span class="hint">simulated · last 30 seconds</span></header>
+        <div id="ord"></div>
+        <div class="legend" id="leg"></div>
+        <p class="note"><strong>Alignment</strong> = how much the birds point the same way (0 = random, 1 = all parallel), the order parameter physicists use for collective motion (Vicsek et al., 1995). <strong>Largest flock</strong> = share of birds in the biggest connected group.</p>
+      </div>
+      <div class="panel">
+        <header><h2>The three rules</h2><span class="hint">Reynolds, 1987</span></header>
+        <div class="rules" id="rules"></div>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Rules</h2></header>
+        <div id="ctl"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Try</h2></header>
+        <p class="note" style="margin-top:0">Set <strong>alignment to 0</strong>: birds clump but mill around. Set <strong>cohesion to 0</strong>: they stream in parallel lines. Push <strong>separation</strong> high: they spread into a lattice. Add <strong>noise</strong> until the order collapses. That's a phase transition.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Steps the boids model each frame, draws birds as heading-oriented triangles coloured by heading.
+// - Tracks alignment and largest-flock share over time in a small line chart (2 series, legend + direct labels).
+import { mountChrome, slider, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, onResize, linePath } from '../../assets/viz.mjs';
+import { DEFAULTS, create, step, order, clusters } from './flock.mjs';
+
+mountChrome('Flock');
+const $ = (id) => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+let P = { ...DEFAULTS }, N = 500, W = create(N, 1), playing = true, auto = false;
+let hist = [], frameN = 0;
+
+const ctl = $('ctl');
+const s = (label, key, min, max, step, fmt = (v) => v.toFixed(2)) => slider(ctl, { label, min, max, step, value: P[key], fmt, onInput: (v) => { P[key] = v; } });
+slider(ctl, { label: 'Birds', min: 50, max: 1500, step: 50, value: N, onInput: (v) => { N = v; W = create(N, 2); hist = []; } });
+s('Separation', 'sep', 0, 4, 0.05);
+s('Alignment', 'ali', 0, 3, 0.05);
+s('Cohesion', 'coh', 0, 3, 0.05);
+s('Vision radius', 'view', 0.02, 0.2, 0.005, (v) => Math.round(v * 100) + '% of sky');
+s('Noise', 'noise', 0, 6, 0.1, (v) => v.toFixed(1));
+s('Fear of hawk', 'fear', 0, 8, 0.1, (v) => v.toFixed(1));
+
+let pointer = null;
+cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); pointer = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; });
+cv.addEventListener('pointerleave', () => { pointer = null; });
+
+// The world is a wrapped unit square drawn stretched to the canvas; distances are measured in world units.
+function frame() {
+  const w = cv.clientWidth, hh = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
+  if (auto) { if (!W.predator || !W.predator.auto) W.predator = { x: 0.5, y: 0.5, auto: true }; }
+  else W.predator = pointer ? { ...pointer, auto: false } : null;
+  if (playing) {
+    step(W, P);
+    if (++frameN % 15 === 0) {
+      const big = clusters(W.birds, P.view * 0.6)[0] / W.birds.length;
+      hist.push([performance.now() / 1000, order(W.birds), big]);
+      while (hist.length && hist.at(-1)[0] - hist[0][0] > 30) hist.shift();
+      drawOrd();
+    }
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = cssVar('--surface-0');
+  ctx.globalAlpha = 0.35;
+  ctx.fillRect(0, 0, w, hh);
+  ctx.globalAlpha = 1;
+  const len = Math.max(5, Math.min(9, w / 140));
+  // Heading → one of 8 categorical hues would be noise; a single ink keeps it a murmuration. Hue only marks fleeing birds.
+  const ink = cssVar('--text-primary'), flee = cssVar('--series-2');
+  for (const b of W.birds) {
+    const a = Math.atan2(b.vy, b.vx), x = b.x * w, y = b.y * hh;
+    let scared = false;
+    if (W.predator) { const dx = b.x - W.predator.x, dy = b.y - W.predator.y; scared = Math.hypot(dx, dy) < P.view * 1.5; }
+    ctx.fillStyle = scared ? flee : ink;
+    ctx.globalAlpha = scared ? 1 : 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.lineTo(x + Math.cos(a + 2.5) * len * 0.5, y + Math.sin(a + 2.5) * len * 0.5);
+    ctx.lineTo(x + Math.cos(a - 2.5) * len * 0.5, y + Math.sin(a - 2.5) * len * 0.5);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (W.predator) {
+    const x = W.predator.x * w, y = W.predator.y * hh;
+    ctx.strokeStyle = cssVar('--critical'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke();
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath(); ctx.arc(x, y, P.view * 1.5 * w, 0, 7); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(frame);
+}
+
+let ordW = 0;
+function drawOrd() {
+  if (!ordW) return;
+  const box = $('ord');
+  box.textContent = '';
+  const { svg, plot } = newChart(ordW, 170, { t: 12, r: 110, b: 30, l: 36 });
+  const t1 = hist.length ? hist.at(-1)[0] : 30, t0 = t1 - 30;
+  const x = scaleLinear(t0, t1, plot.x0, plot.x1), y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [t0, t0 + 10, t0 + 20, t1], xFmt: (v) => Math.round(v - t1) + ' s', yTicks: [0, 0.5, 1] });
+  [[1, '--series-1', 'alignment'], [2, '--series-3', 'largest flock']].forEach(([k, v, name]) => {
+    if (hist.length < 2) return;
+    svg.append(el('path', { d: linePath(hist.map((r) => [x(r[0]), y(r[k])])), stroke: cssVar(v), 'stroke-width': 2, fill: 'none' }));
+    const last = hist.at(-1);
+    svg.append(el('text', { x: plot.x1 + 8, y: y(last[k]) + (k === 1 ? -4 : 12), 'font-size': 12, fill: cssVar('--text-secondary') }, [`${name} ${Math.round(last[k] * 100)}%`]));
+  });
+  box.append(svg);
+}
+onResize($('ord'), (w) => { ordW = w; drawOrd(); });
+$('leg').replaceChildren(...[['alignment', '--series-1'], ['largest flock', '--series-3']].map(([t, v]) => h('span', {}, [h('i', { style: `background:var(${v})` }), t])));
+
+function ruleCards() {
+  const box = $('rules');
+  box.textContent = '';
+  const ink = cssVar('--text-faint'), me = cssVar('--series-1'), arrow = cssVar('--series-2');
+  const bird = (x, y, a, col) => el('path', { d: `M${x + Math.cos(a) * 10} ${y + Math.sin(a) * 10} L${x + Math.cos(a + 2.5) * 6} ${y + Math.sin(a + 2.5) * 6} L${x + Math.cos(a - 2.5) * 6} ${y + Math.sin(a - 2.5) * 6}Z`, fill: col });
+  const arr = (x1, y1, x2, y2) => el('line', { x1, y1, x2, y2, stroke: arrow, 'stroke-width': 2.5, 'marker-end': 'url(#arw)' });
+  const cards = [
+    ['Separation', 'Don’t crowd: steer away from birds that are too close.', [[60, 50, 0.3], [95, 75, 2.2], [75, 95, -0.5]], [[70, 60, 40, 38]]],
+    ['Alignment', 'Match the average heading of your neighbours.', [[45, 45, 0.2], [100, 40, 0.3], [95, 100, 0.25]], [[70, 70, 105, 78]]],
+    ['Cohesion', 'Drift toward the centre of your neighbours.', [[30, 40, 1], [120, 50, 2], [110, 110, 3.5]], [[70, 70, 88, 66]]],
+  ];
+  for (const [name, txt, others, arrows] of cards) {
+    const svg = el('svg', { viewBox: '0 0 140 140', role: 'img', 'aria-label': name });
+    svg.append(el('defs', {}, [el('marker', { id: 'arw', viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 5, markerHeight: 5, orient: 'auto' }, [el('path', { d: 'M0 0 L10 5 L0 10z', fill: arrow })])]));
+    svg.append(el('circle', { cx: 70, cy: 70, r: 55, fill: 'none', stroke: ink, 'stroke-dasharray': '3 4' }));
+    others.forEach(([x, y, a]) => svg.append(bird(x, y, a, ink)));
+    svg.append(bird(70, 70, -0.6, me));
+    arrows.forEach((a) => svg.append(arr(...a)));
+    box.append(h('div', { class: 'rule' }, [svg, h('h3', { text: name }), h('p', { text: txt })]));
+  }
+}
+ruleCards();
+
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('scatter').onclick = () => { W = create(N, Math.floor(Math.random() * 1e6)); hist = []; };
+$('auto').onclick = (e) => { auto = !auto; e.target.textContent = 'Auto-hawk: ' + (auto ? 'on' : 'off'); if (!auto) W.predator = null; };
+window.addEventListener('themechange', () => { ruleCards(); drawOrd(); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

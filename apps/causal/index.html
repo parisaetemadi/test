@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Causal Lab — confounding and Simpson's paradox</title>
+<meta name="description" content="Build a confounder, watch a crude comparison lie, then adjust for it and get the true effect back.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #dag { width: 100%; display: block; max-height: 230px; }
+  .banner { padding: 10px 14px; border-radius: var(--radius-sm); font-size: 14px; border: 1px solid var(--line); background: var(--surface-2); margin-top: 12px; }
+  .banner b { color: var(--critical); }
+  .presets { display:flex; flex-wrap:wrap; gap:6px; margin-bottom: 14px; }
+  .dag-edge { transition: stroke-width .25s, opacity .25s; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · causal inference</div>
+    <h1>Causal Lab</h1>
+    <p class="lede">A drug looks harmful in the raw data, yet it helps every patient group. That's Simpson's paradox, and confounding causes it. Set up a confounder, watch the crude comparison go wrong, then adjust and get the true effect back.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="grid sticky-side">
+      <div class="panel">
+        <header><h2>Scenario</h2></header>
+        <div class="presets" id="presets"></div>
+        <div id="ctl"></div>
+      </div>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <header><h2>The causal diagram</h2><span class="hint">arrow width = strength</span></header>
+        <svg id="dag" viewBox="0 0 520 210" role="img" aria-label="Diagram: Z causes X and Y, X causes Y"></svg>
+        <div id="banner"></div>
+      </div>
+
+      <div class="cols-2 grid">
+        <div class="panel">
+          <header><h2>Three answers</h2><span class="hint">risk difference, exposed − unexposed</span></header>
+          <div id="est"></div>
+          <div class="legend" id="est-legend"></div>
+        </div>
+        <div class="panel">
+          <header><h2>Risk by group</h2><span class="hint">expected, per 100 people</span></header>
+          <div id="bars"></div>
+          <div class="legend" id="bar-legend"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>Run 300 real studies</h2><span class="hint">simulated · finite samples</span></header>
+        <div id="hist"></div>
+        <div class="legend" id="hist-legend"></div>
+        <p class="note">Each study draws its own patients. A bigger crude study doesn't fix the problem: it just centres <em>more precisely</em> on the wrong answer. Adjustment centres on the truth.</p>
+      </div>
+
+      <div class="panel">
+        <header><h2>The model</h2></header>
+        <div class="eq">P(Z = 1) = p_Z
+P(X = 1 | Z) = x₀ + a·Z
+P(Y = 1 | X, Z) = y₀ + β·X + γ·Z      (β is the true effect)
+
+Crude RD   = P(Y | X=1) − P(Y | X=0)
+Adjusted   = Σ_z P(Z=z) · [P(Y | X=1, z) − P(Y | X=0, z)]   (standardisation)</div>
+        <p class="note">Bias appears only when Z changes <strong>both</strong> exposure (a ≠ 0) and outcome (γ ≠ 0). Set either arrow to zero and the crude answer is right. Standardisation and Mantel–Haenszel are the stratified methods taught in Rothman, Greenland &amp; Lash, <em>Modern Epidemiology</em>. The kidney-stone example (Charig et al., BMJ 1986) is the classic real case of Simpson's paradox.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+// - Sliders set a 3-variable model; expected() gives exact crude vs adjusted, replicate() shows sampling spread.
+// - Colours: exposed = series-1, unexposed = series-2 everywhere; truth = text ink, crude = critical (it is the wrong one).
+import { mountChrome, slider, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, ticks, onResize, tooltip, tableView } from '../../assets/viz.mjs';
+import { expected, replicate, PRESETS } from './causal.mjs';
+
+mountChrome('Causal Lab');
+const $ = (id) => document.getElementById(id);
+let p = { ...PRESETS['Simpson’s paradox'] };
+let N = 1000;
+
+const ctl = $('ctl');
+const pc = (v) => (v >= 0 ? '+' : '') + Math.round(v * 100) + ' pts';
+const S = {
+  effect: slider(ctl, { label: 'True effect of X on Y (β)', min: -0.3, max: 0.3, step: 0.01, value: p.effect, fmt: pc, onInput: (v) => upd({ effect: v }) }),
+  zOnX: slider(ctl, { label: 'Z → exposure (a)', min: -0.8, max: 0.8, step: 0.05, value: p.zOnX, fmt: pc, sub: 'How much more often Z-people get exposed', onInput: (v) => upd({ zOnX: v }) }),
+  zEffect: slider(ctl, { label: 'Z → outcome (γ)', min: -0.5, max: 0.6, step: 0.01, value: p.zEffect, fmt: pc, onInput: (v) => upd({ zEffect: v }) }),
+  pZ: slider(ctl, { label: 'Share with Z', min: 0.05, max: 0.95, step: 0.05, value: p.pZ, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => upd({ pZ: v }) }),
+  xBase: slider(ctl, { label: 'Exposure if no Z (x₀)', min: 0, max: 1, step: 0.05, value: p.xBase, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => upd({ xBase: v }) }),
+  base: slider(ctl, { label: 'Baseline risk (y₀)', min: 0, max: 0.6, step: 0.01, value: p.base, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => upd({ base: v }) }),
+  n: slider(ctl, { label: 'People per study', min: 100, max: 5000, step: 100, value: N, onInput: (v) => { N = v; drawHist(); } }),
+};
+
+const pres = $('presets');
+const chips = Object.keys(PRESETS).map((k) => {
+  const b = h('button', { class: 'chip', text: k, 'aria-pressed': String(k === 'Simpson’s paradox') });
+  b.onclick = () => {
+    p = { ...PRESETS[k] };
+    for (const key of Object.keys(p)) S[key]?.set(p[key]);
+    chips.forEach((c) => c.setAttribute('aria-pressed', String(c === b)));
+    draw();
+  };
+  pres.append(b);
+  return b;
+});
+
+let raf = 0;
+function upd(patch) {
+  Object.assign(p, patch);
+  chips.forEach((c) => c.setAttribute('aria-pressed', 'false'));
+  if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); });
+}
+
+const tip = tooltip();
+const C = () => ({ exp: cssVar('--series-1'), un: cssVar('--series-2'), bad: cssVar('--critical'), ink: cssVar('--text-primary'), faint: cssVar('--text-faint'), line: cssVar('--line') });
+
+function drawDag(e) {
+  const svg = $('dag'), c = C();
+  svg.textContent = '';
+  const defs = el('defs');
+  for (const [id, col] of [['ah', c.ink], ['ahb', c.bad]]) {
+    defs.append(el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 14, markerHeight: 14, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' }, [el('path', { d: 'M0 0 L10 5 L0 10z', fill: col })]));
+  }
+  svg.append(defs);
+  const node = { Z: [260, 70], X: [90, 168], Y: [430, 168] };
+  const labelAt = { ZX: [150, 104], ZY: [370, 104], XY: [260, 158] };
+  const biased = Math.abs(e.bias) > 0.005;
+  const edge = (a, b, w, col, mk, label, dash) => {
+    const [lx, ly] = labelAt[a + b];
+    const [x1, y1] = node[a], [x2, y2] = node[b];
+    const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+    const sw = 1.2 + Math.min(9, Math.abs(w) * 18);
+    svg.append(el('line', { class: 'dag-edge', x1: x1 + ux * 34, y1: y1 + uy * 34, x2: x2 - ux * 38, y2: y2 - uy * 38, stroke: col, 'stroke-width': sw, opacity: Math.abs(w) < 0.005 ? 0.2 : 0.9, 'marker-end': `url(#${mk})`, 'stroke-dasharray': dash || null }));
+    svg.append(el('text', { x: lx, y: ly, 'text-anchor': a === 'X' ? 'middle' : b === 'X' ? 'end' : 'start', 'font-size': 12, fill: c.faint }, [label]));
+  };
+  edge('Z', 'X', p.zOnX, biased ? c.bad : c.ink, biased ? 'ahb' : 'ah', 'a ' + pc(p.zOnX));
+  edge('Z', 'Y', p.zEffect, biased ? c.bad : c.ink, biased ? 'ahb' : 'ah', 'γ ' + pc(p.zEffect));
+  edge('X', 'Y', p.effect, c.ink, 'ah', 'β ' + pc(p.effect));
+  for (const [k, [x, y]] of Object.entries(node)) {
+    svg.append(el('circle', { cx: x, cy: y, r: 30, fill: cssVar('--surface-2'), stroke: k === 'X' ? c.exp : k === 'Y' ? c.ink : biased ? c.bad : c.faint, 'stroke-width': 2 }));
+    svg.append(el('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 700, fill: c.ink }, [k]));
+  }
+  svg.append(el('text', { x: 260, y: 26, 'text-anchor': 'middle', 'font-size': 11.5, fill: c.faint }, ['confounder (e.g. disease severity)']));
+  svg.append(el('text', { x: 90, y: 212 - 4, 'text-anchor': 'middle', 'font-size': 11.5, fill: c.faint }, ['exposure (treatment)']));
+  svg.append(el('text', { x: 430, y: 212 - 4, 'text-anchor': 'middle', 'font-size': 11.5, fill: c.faint }, ['outcome (e.g. death)']));
+
+  const b = $('banner');
+  b.textContent = '';
+  if (e.paradox) b.append(h('div', { class: 'banner', html: `<b>Simpson's paradox.</b> Within each group X changes risk by ${pc(e.strata[0])} and ${pc(e.strata[1])}, but the pooled data say ${pc(e.crudeRD)}. Pooling reverses the sign.` }));
+  else if (biased) b.append(h('div', { class: 'banner', html: `<b>Confounded.</b> The crude comparison is off by ${pc(e.bias)} because Z drives both who gets exposed and who has the outcome.` }));
+  else b.append(h('div', { class: 'banner', html: 'No confounding here: the crude and adjusted answers agree.' }));
+}
+
+function drawEst(w, e) {
+  const box = $('est'), c = C();
+  box.textContent = '';
+  const { svg, plot } = newChart(w, 170, { t: 16, r: 20, b: 30, l: 92 });
+  const vals = [p.effect, e.crudeRD, e.adjustedRD, 0];
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max(0.05, (hi - lo) * 0.15);
+  const x = scaleLinear(lo - pad, hi + pad, plot.x0, plot.x1);
+  const yT = scaleLinear(0, 1, plot.y0, plot.y1);
+  drawAxes(svg, plot, x, yT, { yTicks: [], xFmt: (v) => Math.round(v * 100), xTitle: 'risk difference (percentage points)', gridX: true });
+  svg.append(el('line', { x1: x(0), x2: x(0), y1: plot.y0, y2: plot.y1, stroke: c.faint, 'stroke-dasharray': '3 3' }));
+  const rows = [['True effect', p.effect, c.ink], ['Crude', e.crudeRD, Math.abs(e.bias) > 0.005 ? c.bad : c.ink], ['Adjusted', e.adjustedRD, c.exp]];
+  rows.forEach(([lab, v, col], i) => {
+    const y = yT((i + 0.5) / 3);
+    svg.append(el('text', { x: plot.x0 - 10, y: y + 4, 'text-anchor': 'end', 'font-size': 12.5, fill: c.ink }, [lab]));
+    svg.append(el('line', { x1: x(0), x2: x(v), y1: y, y2: y, stroke: col, 'stroke-width': 2, opacity: 0.5 }));
+    const dot = el('circle', { cx: x(v), cy: y, r: 7, fill: col, stroke: cssVar('--surface-1'), 'stroke-width': 2 });
+    dot.addEventListener('pointerenter', (ev) => tip.show(ev, `<b>${lab}</b><br>${pc(v)}`));
+    dot.addEventListener('pointerleave', () => tip.hide());
+    svg.append(dot);
+    const side = v >= 0 ? 1 : -1, fits = side > 0 ? x(v) + 62 < plot.x1 + 18 : x(v) - 62 > plot.x0;
+    svg.append(el('text', fits
+      ? { x: x(v) + side * 13, y: y + 4, 'text-anchor': side > 0 ? 'start' : 'end', 'font-size': 11.5, fill: c.faint }
+      : { x: x(v), y: y - 12, 'text-anchor': 'middle', 'font-size': 11.5, fill: c.faint }, [pc(v)]));
+  });
+  box.append(svg);
+}
+
+function drawBars(w, e) {
+  const box = $('bars'), c = C();
+  box.textContent = '';
+  const { svg, plot } = newChart(w, 200, { t: 12, r: 10, b: 30, l: 36 });
+  const groups = [['All (crude)', e.risk.crude], ['Z = 0', e.risk.cells[0]], ['Z = 1', e.risk.cells[1]]];
+  const max = Math.max(0.1, ...groups.flatMap((g) => g[1]).filter(Number.isFinite));
+  const y = scaleLinear(0, max * 1.1, plot.y1, plot.y0);
+  drawAxes(svg, plot, scaleLinear(0, 1, plot.x0, plot.x1), y, { xTicks: [], yFmt: (v) => Math.round(v * 100) });
+  const gw = (plot.x1 - plot.x0) / 3, bw = Math.min(34, gw / 3);
+  groups.forEach(([lab, r], gi) => {
+    const cx = plot.x0 + gw * (gi + 0.5);
+    [[0, c.un, 'unexposed'], [1, c.exp, 'exposed']].forEach(([xi, col, nm], k) => {
+      const v = r[xi];
+      if (!Number.isFinite(v)) return;
+      const bx = cx + (k ? 1 : -bw - 1) ;
+      const bar = el('rect', { x: bx + (k ? 1 : -1), y: y(v), width: bw, height: Math.max(0, plot.y1 - y(v)), rx: 4, fill: col });
+      bar.addEventListener('pointerenter', (ev) => tip.show(ev, `<b>${lab} · ${nm}</b><br>${(v * 100).toFixed(1)} per 100`));
+      bar.addEventListener('pointerleave', () => tip.hide());
+      svg.append(bar);
+    });
+    svg.append(el('text', { x: cx, y: plot.y1 + 16, 'text-anchor': 'middle', 'font-size': 12, fill: gi === 0 ? c.ink : c.faint, 'font-weight': gi === 0 ? 600 : 400 }, [lab]));
+    if (gi === 0) svg.append(el('line', { x1: cx + gw / 2, x2: cx + gw / 2, y1: plot.y0, y2: plot.y1, stroke: c.line }));
+  });
+  box.append(svg);
+  const t = box.parentElement.querySelector('details');
+  if (t) t.remove();
+  tableView(box.parentElement, ['Group', 'Unexposed risk', 'Exposed risk', 'People (exp / unexp)'], [
+    ['All', ...e.risk.crude.map((v) => (v * 100).toFixed(1) + '%'), `${Math.round(e.crude[1].n)} / ${Math.round(e.crude[0].n)}`],
+    ...[0, 1].map((z) => [`Z = ${z}`, ...e.risk.cells[z].map((v) => (Number.isFinite(v) ? (v * 100).toFixed(1) + '%' : '—')), `${Math.round(e.cells[z][1].n)} / ${Math.round(e.cells[z][0].n)}`]),
+  ], 'Table view (per 10,000 people)');
+}
+
+function legend(id, items) {
+  $(id).replaceChildren(...items.map(([t, col, dash]) => h('span', {}, [h('i', { style: `background:${dash ? 'transparent' : col};${dash ? `border-top:2px dashed ${col};height:0;` : ''}` }), t])));
+}
+
+let estW = 0, barW = 0, histW = 0;
+function drawHist() {
+  if (!histW) return;
+  const box = $('hist'), c = C();
+  box.textContent = '';
+  const r = replicate(p, N, 300, 11);
+  const all = [...r.crude, ...r.adj, p.effect];
+  const lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo) * 0.05 || 0.02;
+  const { svg, plot } = newChart(histW, 190, { t: 12, r: 16, b: 34, l: 40 });
+  const x = scaleLinear(lo - pad, hi + pad, plot.x0, plot.x1);
+  const bins = 40, bw = (hi - lo + 2 * pad) / bins;
+  const count = (arr) => { const out = new Array(bins).fill(0); for (const v of arr) out[Math.min(bins - 1, Math.floor((v - lo + pad) / bw))]++; return out; };
+  const hc = count(r.crude), ha = count(r.adj);
+  const y = scaleLinear(0, Math.max(...hc, ...ha) * 1.1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xFmt: (v) => Math.round(v * 100), xTitle: 'estimated risk difference (points)' });
+  for (const [arr, col] of [[hc, c.bad], [ha, c.exp]]) {
+    arr.forEach((n, i) => { if (n) svg.append(el('rect', { x: x(lo - pad + i * bw) + 1, y: y(n), width: Math.max(1, x(lo - pad + (i + 1) * bw) - x(lo - pad + i * bw) - 2), height: plot.y1 - y(n), rx: 2, fill: col, opacity: 0.75 })); });
+  }
+  svg.append(el('line', { x1: x(p.effect), x2: x(p.effect), y1: plot.y0, y2: plot.y1, stroke: c.ink, 'stroke-width': 2, 'stroke-dasharray': '5 3' }));
+  svg.append(el('text', { x: x(p.effect) + 6, y: plot.y0 + 12, 'font-size': 11.5, fill: c.ink }, ['truth']));
+  box.append(svg);
+}
+
+function draw() {
+  const e = expected(p);
+  drawDag(e);
+  if (estW) drawEst(estW, e);
+  if (barW) drawBars(barW, e);
+  drawHist();
+}
+legend('est-legend', [['truth', C().ink], ['crude (confounded)', C().bad], ['adjusted', C().exp]]);
+legend('bar-legend', [['unexposed', C().un], ['exposed', C().exp]]);
+legend('hist-legend', [['crude estimates', C().bad], ['adjusted estimates', C().exp], ['true effect', C().ink, true]]);
+onResize($('est'), (w) => { estW = w; drawEst(w, expected(p)); });
+onResize($('bars'), (w) => { barW = w; drawBars(w, expected(p)); });
+onResize($('hist'), (w) => { histW = w; drawHist(); });
+draw();
+window.addEventListener('themechange', () => { legend('est-legend', [['truth', C().ink], ['crude (confounded)', C().bad], ['adjusted', C().exp]]); legend('bar-legend', [['unexposed', C().un], ['exposed', C().exp]]); legend('hist-legend', [['crude estimates', C().bad], ['adjusted estimates', C().exp], ['true effect', C().ink, true]]); draw(); });
+</script>
+</body>
+</html>
