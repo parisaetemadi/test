@@ -7,6 +7,11 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'outbreak', title: 'Outbreak Files', group: 'Health & epi', art: 'outbreak',
+    blurb: 'Three real outbreaks with the original data: replay 1861 measles house by house and trace who infected whom, fit an SIR model to a 1978 school flu, and watch Ebola’s Rₜ fall below 1 in Kikwit 1995.',
+    tags: ['real data', 'R0 and Rt', 'transmission trees'],
+  },
+  {
     slug: 'optics', title: 'Light Bench', group: 'Physics & nature', art: 'optics',
     blurb: 'An optics table: split white light with a prism, find the 42° rainbow inside a raindrop, focus with lenses and mirrors, trap a laser in a fibre. Real glass data, every number checked against theory.',
     tags: ['optics', 'ray tracing', 'dispersion'],

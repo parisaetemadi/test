@@ -1,11 +1,12 @@
 # Lab
 
-Thirty-four interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+Thirty-five interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
 
 **Live:** https://parisaetemadi.github.io/test/
 
 | Lab | Topic | What it does |
 |---|---|---|
+| [Outbreak Files](https://parisaetemadi.github.io/test/apps/outbreak/) | Health & epi | Three real outbreaks with the original data: replay 1861 measles house by house and trace who infected whom, fit an SIR model to a 1978 school flu, and watch Ebola’s Rₜ fall below 1 in Kikwit 1995. |
 | [Light Bench](https://parisaetemadi.github.io/test/apps/optics/) | Physics & nature | An optics table: split white light with a prism, find the 42° rainbow inside a raindrop, focus with lenses and mirrors, trap a laser in a fibre. Real glass data, every number checked against theory. |
 | [Patchbay](https://parisaetemadi.github.io/test/apps/synth/) | Sound | A modular synthesizer: drag cables between oscillators, filters, envelopes and a step sequencer. See every waveform, filter curve and spectrum live, and share a patch as a link. |
 | [Evolution](https://parisaetemadi.github.io/test/apps/evolution/) | Physics & nature | A living world: creatures with neural-network brains forage, hunt, breed and mutate. Watch species branch and die out, drop a meteor, and race an ancestor against its descendant. |
