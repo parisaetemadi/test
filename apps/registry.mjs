@@ -7,6 +7,11 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'galaxy', title: 'Galaxy Crash', group: 'Physics & nature', art: 'galaxy',
+    blurb: 'Crash two spiral galaxies and watch tidal tails, bridges and ring galaxies form. Twenty thousand stars with Toomre’s 1972 method, or full self-gravity on a Barnes–Hut tree until they merge.',
+    tags: ['N-body', 'astronomy', 'Barnes–Hut'],
+  },
+  {
     slug: 'outbreak', title: 'Outbreak Files', group: 'Health & epi', art: 'outbreak',
     blurb: 'Three real outbreaks with the original data: replay 1861 measles house by house and trace who infected whom, fit an SIR model to a 1978 school flu, and watch Ebola’s Rₜ fall below 1 in Kikwit 1995.',
     tags: ['real data', 'R0 and Rt', 'transmission trees'],

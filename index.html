@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab — interactive science, health and finance experiments</title>
-<meta name="description" content="Thirty-five hands-on browser labs: real outbreak data, an evolving world, a modular synthesizer, an optics bench, fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
+<meta name="description" content="Thirty-six hands-on browser labs: colliding galaxies, real outbreak data, an evolving world, a modular synthesizer, an optics bench, fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
 <link rel="stylesheet" href="assets/style.css">
 <style>
   .hero .wrap-in { position: relative; z-index: 1; }
@@ -21,7 +21,7 @@
   <div class="wrap wrap-in">
     <div class="eyebrow">Interactive labs · runs in your browser</div>
     <h1>Models you can touch.</h1>
-    <p class="lede">Thirty-five small laboratories: three real outbreaks to investigate, a world where creatures evolve their own brains, a synthesizer you patch with cables, a prism and a raindrop you can take apart, a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <p class="lede">Thirty-six small laboratories: galaxies you can crash together, three real outbreaks to investigate, a world where creatures evolve their own brains, a synthesizer you patch with cables, a prism and a raindrop you can take apart, a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
     <div class="meta" id="meta"></div>
   </div>
 </header>
@@ -166,6 +166,17 @@ const ART = {
       if (i % 9 === 4) { g.append(el('path', { d: `M${x + Math.cos(a) * rad * 1.8} ${y + Math.sin(a) * rad * 1.8} L${x + Math.cos(a + 0.6) * rad} ${y + Math.sin(a + 0.6) * rad} A${rad} ${rad} 0 1 1 ${x + Math.cos(a - 0.6) * rad} ${y + Math.sin(a - 0.6) * rad}Z`, fill: 'var(--text-faint)', stroke: 'var(--text-primary)', 'stroke-width': 1 })); continue; }
       g.append(el('circle', { cx: x, cy: y, r: rad, fill: S(k) }));
     }
+  },
+  galaxy(g) {
+    g.append(el('rect', { x: 0, y: 0, width: 300, height: 120, fill: '#04050a' }));
+    const r = rng(9), arm = (cx, cy, R, col, rot, n, tail) => {
+      for (let i = 0; i < n; i++) {
+        const t = r(), a = rot + t * 4.2 + (i % 2) * Math.PI + (r() - 0.5) * 0.45, rad = R * (0.12 + t) + (r() - 0.5) * 4;
+        g.append(el('circle', { cx: cx + Math.cos(a) * rad * (1 + tail * t), cy: cy + Math.sin(a) * rad * 0.62, r: 0.6 + r() * 0.7, fill: col, opacity: 0.35 + r() * 0.6 }));
+      }
+      g.append(el('circle', { cx, cy, r: 3, fill: '#fff8e8' }));
+    };
+    arm(110, 58, 34, '#4aa0ff', 0, 420, 0.9); arm(212, 66, 24, '#ff8a3c', 2, 300, 0.8);
   },
   outbreak(g) {
     const r = rng(5), d = [0, 1, 1, 2, 4, 3, 7, 11, 9, 14, 18, 15, 12, 10, 7, 6, 4, 3, 2, 2, 1, 1];
