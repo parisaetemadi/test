@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bean Machine — where the bell curve comes from</title>
+<meta name="description" content="Drop thousands of balls through a board of pegs. Each bounce is a coin flip, and together they pile into the bell curve. Tilt the board and watch it shift.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 5 / 4; display: block; border-radius: var(--radius-sm); background: var(--surface-0); }
+  .legend { display:flex; gap:14px; font-size:12px; color: var(--text-secondary); margin-top:8px; flex-wrap: wrap; }
+  .legend i { display:inline-block; width:14px; height:3px; margin-right:5px; vertical-align:3px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math · probability</div>
+    <h1>Bean Machine</h1>
+    <p class="lede">Every peg is a coin flip: left or right. No ball knows where it is going, yet thousands of them always build the same smooth hill. That hill is the bell curve, and this is why it shows up everywhere.</p>
+  </header>
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <canvas id="cv" aria-label="Galton board with falling balls"></canvas>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>balls (simulated)</span><span><i style="background:var(--series-2)"></i>exact binomial</span><span><i style="background:var(--text-primary); height:2px"></i>normal curve</span></div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="burst">Drop 1,000 now</button>
+        <button class="btn" id="clear">Empty</button>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The maths</h2></header>
+        <div class="eq">bin k ~ Binomial(n, p)
+P(k) = C(n,k) pᵏ (1−p)ⁿ⁻ᵏ
+≈ Normal(np, √(np(1−p)))</div>
+        <p class="note">Francis Galton built this board in 1873 (<a href="https://archive.org/details/naturalinherita00galtgoog">Natural Inheritance, 1889</a>). The smooth limit is the de Moivre–Laplace theorem, the first central limit theorem: add up many small random pushes and you get a bell, whatever the pushes look like. The bars are counted from simulated balls; the orange dots are exact.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<script type="module">
+// - Balls follow a pre-drawn left/right path from galton.mjs, eased between peg rows; landed balls add to bin counts.
+// - Bins drawn as bars scaled to the expected peak, with exact binomial dots and the normal curve on top.
+import { mountChrome, slider, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { drop, binomialPMF, normalPDF, moments } from './galton.mjs';
+
+mountChrome('Bean Machine');
+const $ = (id) => document.getElementById(id);
+const r = rng(Date.now() % 1e6);
+let rows = 12, p = 0.5, rate = 4, playing = true, balls = [], counts, total = 0;
+const cv = $('cv'), ctx = cv.getContext('2d');
+const st = stats($('st'), [{ key: 'n', label: 'Balls' }, { key: 'mean', label: 'Mean: sim/exact' }, { key: 'sd', label: 'SD: sim/exact' }]);
+slider($('ctl'), { label: 'Rows of pegs', min: 4, max: 20, step: 1, value: rows, onInput: (v) => { rows = v; reset(); } });
+slider($('ctl'), { label: 'Chance of bouncing right', min: 0.1, max: 0.9, step: 0.01, value: p, fmt: (v) => v.toFixed(2) + (v === 0.5 ? ' (fair)' : ' (tilted)'), onInput: (v) => { p = v; reset(); } });
+slider($('ctl'), { label: 'Balls per frame', min: 1, max: 20, step: 1, value: rate, onInput: (v) => { rate = v; } });
+function reset() { counts = new Array(rows + 1).fill(0); total = 0; balls = []; }
+
+let W = 0, H = 0, dpr = 1;
+new ResizeObserver(() => { const b = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1; W = cv.width = Math.round(b.width * dpr); H = cv.height = Math.round(b.height * dpr); }).observe(cv);
+
+const geo = () => { const top = H * 0.06, boardH = H * 0.42, dx = Math.min(W * 0.9 / (rows + 1), boardH / rows * 1.15); return { top, boardH, dx, dy: boardH / rows, binTop: top + boardH + H * 0.04, cx: W / 2 }; };
+const pegX = (g, row, k) => g.cx + (k - row / 2) * g.dx;
+
+function frame() {
+  if (!W) return requestAnimationFrame(frame);
+  const g = geo();
+  if (playing) for (let i = 0; i < rate; i++) balls.push({ ...drop(rows, p, r), t: 0 });
+  const speed = 0.35;
+  balls = balls.filter((b) => { if (playing) b.t += speed; if (b.t >= rows + 1) { counts[b.bin]++; total++; return false; } return true; });
+
+  ctx.fillStyle = cssVar('--surface-0'); ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = cssVar('--text-faint');
+  const pr = Math.max(1.5, Math.min(3.5, g.dx * 0.09));
+  for (let row = 0; row < rows; row++) for (let k = 0; k <= row; k++) { ctx.beginPath(); ctx.arc(pegX(g, row, k), g.top + (row + 0.5) * g.dy, pr, 0, 7); ctx.fill(); }
+
+  const binH = H - g.binTop - H * 0.02, pmf = binomialPMF(rows, p), peak = Math.max(...pmf), bw = g.dx;
+  const sx = (k) => g.cx + (k - rows / 2) * g.dx;
+  ctx.fillStyle = cssVar('--series-1');
+  const N = Math.max(total, 1);
+  counts.forEach((c, k) => { const hgt = Math.min(binH, ((c / N) / peak) * binH * 0.92); ctx.fillRect(sx(k) - bw / 2 + 1, H - H * 0.02 - hgt, bw - 2, hgt); });
+
+  const { mean, sd } = moments(rows, p);
+  ctx.strokeStyle = cssVar('--text-primary'); ctx.lineWidth = 1.5 * dpr; ctx.beginPath();
+  for (let i = 0; i <= 200; i++) { const x = -0.5 + (i / 200) * (rows + 1), y = (normalPDF(x, mean, sd) / peak) * binH * 0.92; const px = sx(x), py = H - H * 0.02 - y; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+  ctx.stroke();
+  ctx.fillStyle = cssVar('--series-2');
+  pmf.forEach((v, k) => { ctx.beginPath(); ctx.arc(sx(k), H - H * 0.02 - (v / peak) * binH * 0.92, 3.5 * dpr, 0, 7); ctx.fill(); });
+
+  ctx.fillStyle = cssVar('--series-1');
+  const br = Math.max(2, Math.min(4.5, g.dx * 0.16)) ;
+  for (const b of balls) {
+    const row = Math.floor(b.t), f = b.t - row;
+    const k0 = b.path.slice(0, Math.min(row, rows)).reduce((a, v) => a + v, 0);
+    let x, y;
+    if (row >= rows) { x = sx(b.bin); y = g.top + (rows + 0.5) * g.dy + f * (g.binTop - g.top - (rows + 0.5) * g.dy); }
+    else { x = pegX(g, row, k0) + (pegX(g, row + 1, k0 + b.path[row]) - pegX(g, row, k0)) * f; y = g.top + (row + 0.5 + f) * g.dy - Math.sin(f * Math.PI) * g.dy * 0.35; }
+    ctx.beginPath(); ctx.arc(x, y, br, 0, 7); ctx.fill();
+  }
+
+  const sm = total ? counts.reduce((a, c, k) => a + c * k, 0) / total : 0;
+  const ssd = total > 1 ? Math.sqrt(counts.reduce((a, c, k) => a + c * (k - sm) ** 2, 0) / (total - 1)) : 0;
+  st.set('n', total.toLocaleString());
+  st.set('mean', total ? `${sm.toFixed(2)}/${mean.toFixed(2)}` : '—');
+  st.set('sd', total > 1 ? `${ssd.toFixed(2)}/${sd.toFixed(2)}` : '—');
+  requestAnimationFrame(frame);
+}
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('burst').onclick = () => { for (let i = 0; i < 1000; i++) { counts[drop(rows, p, r).bin]++; total++; } };
+$('clear').onclick = reset;
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

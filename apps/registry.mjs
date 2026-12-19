@@ -7,6 +7,26 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'attractor', title: 'Strange Attractors', group: 'Math & art', art: 'attractor',
+    blurb: 'Pour thousands of particles through the Lorenz butterfly and three other attractors, spin them in 3-D, and watch twin starts split apart.',
+    tags: ['Lorenz', 'chaos', '3-D'],
+  },
+  {
+    slug: 'ising', title: 'Magnet', group: 'Physics & nature', art: 'ising',
+    blurb: 'Forty thousand tiny magnets copying their neighbours. Cool them past 2.269 and order appears from noise, right on Onsager’s exact curve.',
+    tags: ['Ising model', 'phase transition', 'Monte Carlo'],
+  },
+  {
+    slug: 'galton', title: 'Bean Machine', group: 'Math & art', art: 'galton',
+    blurb: 'Drop thousands of balls through pegs. Each bounce is a coin flip, and together they pile into the bell curve. Tilt the board to shift it.',
+    tags: ['probability', 'central limit theorem', 'binomial'],
+  },
+  {
+    slug: 'voronoi', title: 'Honeycomb', group: 'Math & art', art: 'voronoi',
+    blurb: 'Random points split space into cells, then each point walks to its cell’s centre. Chaos relaxes into hexagons, like a beehive.',
+    tags: ['Voronoi', 'Lloyd’s algorithm', 'geometry'],
+  },
+  {
     slug: 'neural', title: 'Neural Playground', group: 'Algorithms', art: 'neural',
     blurb: 'Build a small neural network and watch it learn to separate dots, one epoch per frame. Every neuron shows what it has learned to see.',
     tags: ['neural networks', 'backpropagation', 'live training'],

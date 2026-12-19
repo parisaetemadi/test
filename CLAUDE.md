@@ -67,7 +67,7 @@ existing one without a CLAUDE.md? Add it.
   real source.
 
 ## This repo
-- **Lab** — a hub page plus 27 self-contained browser labs. No framework, no build step, no
+- **Lab** — a hub page plus 31 self-contained browser labs. No framework, no build step, no
   network calls, no keys: plain HTML, CSS and ES modules, served straight from GitHub Pages.
 - Every lab is two files: `apps/<name>/index.html` (the page) and `apps/<name>/<name>.mjs`
   (the maths, pure, no DOM). The `.mjs` is what the tests import — keep DOM out of it.

@@ -1,11 +1,15 @@
 # Lab
 
-Twenty-seven interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+Thirty-one interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
 
 **Live:** https://parisaetemadi.github.io/test/
 
 | Lab | Topic | What it does |
 |---|---|---|
+| [Strange Attractors](https://parisaetemadi.github.io/test/apps/attractor/) | Math & art | Pour thousands of particles through the Lorenz butterfly and three other attractors, spin them in 3-D, and watch twin starts split apart. |
+| [Magnet](https://parisaetemadi.github.io/test/apps/ising/) | Physics & nature | Forty thousand tiny magnets copying their neighbours. Cool them past 2.269 and order appears from noise, right on Onsager’s exact curve. |
+| [Bean Machine](https://parisaetemadi.github.io/test/apps/galton/) | Math & art | Drop thousands of balls through pegs. Each bounce is a coin flip, and together they pile into the bell curve. Tilt the board to shift it. |
+| [Honeycomb](https://parisaetemadi.github.io/test/apps/voronoi/) | Math & art | Random points split space into cells, then each point walks to its cell’s centre. Chaos relaxes into hexagons, like a beehive. |
 | [Neural Playground](https://parisaetemadi.github.io/test/apps/neural/) | Algorithms | Build a small neural network and watch it learn to separate dots, one epoch per frame. Every neuron shows what it has learned to see. |
 | [Orbit Sandbox](https://parisaetemadi.github.io/test/apps/gravity/) | Physics & nature | Fling planets into orbit and see where they will go before you let go. Includes the famous figure-eight three-body orbit. |
 | [Ripple Tank](https://parisaetemadi.github.io/test/apps/waves/) | Physics & nature | A live wave tank. Send waves through two slits and the bright bands land exactly where Young’s 1801 formula says. |

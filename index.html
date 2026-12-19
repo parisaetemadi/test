@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab — interactive science, health and finance experiments</title>
-<meta name="description" content="Twenty-seven hands-on browser labs: fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
+<meta name="description" content="Thirty-one hands-on browser labs: fluids, fractals, gravity, chaos, neural networks, music, sorting, pathfinding, epidemics, neurons, clinical trials, options and more. Real models, no sign-up.">
 <link rel="stylesheet" href="assets/style.css">
 <style>
   .hero .wrap-in { position: relative; z-index: 1; }
@@ -21,7 +21,7 @@
   <div class="wrap wrap-in">
     <div class="eyebrow">Interactive labs · runs in your browser</div>
     <h1>Models you can touch.</h1>
-    <p class="lede">Twenty-seven small laboratories: a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <p class="lede">Thirty-one small laboratories: a fluid you can stir, a fractal you can fall into, a neural network you can watch learn, orbits, waves, chaos, flocks, music, algorithms you can hear, epidemics, neurons, clinical trials and markets. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
     <div class="meta" id="meta"></div>
   </div>
 </header>
@@ -133,6 +133,29 @@ const ART = {
     while (left.length) { const l = tour.at(-1); let bi = 0; left.forEach((p, i) => { if (Math.hypot(p[0] - l[0], p[1] - l[1]) < Math.hypot(left[bi][0] - l[0], left[bi][1] - l[1])) bi = i; }); tour.push(left.splice(bi, 1)[0]); }
     g.append(el('path', { d: 'M' + tour.map((p) => p.join(' ')).join('L') + 'Z', fill: 'none', stroke: S(1), 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     for (const [x, y] of pts) g.append(el('circle', { cx: x, cy: y, r: 3, fill: 'var(--text-primary)' }));
+  },
+  attractor(g) {
+    let s = [1, 1, 1], d = '';
+    for (let i = 0; i < 3000; i++) { const k = 0.006; s = [s[0] + k * 10 * (s[1] - s[0]), s[1] + k * (s[0] * (28 - s[2]) - s[1]), s[2] + k * (s[0] * s[1] - (8 / 3) * s[2])]; if (i > 200) d += (d ? 'L' : 'M') + (150 + s[0] * 3.2).toFixed(1) + ' ' + (114 - s[2] * 2.1).toFixed(1); }
+    g.append(el('path', { d, fill: 'none', stroke: 'var(--seq-500)', 'stroke-width': 0.7, opacity: 0.9 }));
+  },
+  ising(g) {
+    const r = rng(8);
+    for (let i = 0; i < 50; i++) for (let j = 0; j < 20; j++) { const v = Math.sin(i / 6 + Math.sin(j / 4) * 1.4) + Math.cos(j / 5 - i / 11) + (r() - 0.5) * 0.9; g.append(el('rect', { x: i * 6, y: j * 6, width: 6, height: 6, fill: v > 0 ? 'var(--critical)' : S(1) })); }
+  },
+  galton(g) {
+    for (let row = 0; row < 7; row++) for (let k = 0; k <= row; k++) g.append(el('circle', { cx: 150 + (k - row / 2) * 16, cy: 8 + row * 9, r: 1.8, fill: 'var(--text-faint)' }));
+    const pm = [1, 8, 28, 56, 70, 56, 28, 8, 1];
+    pm.forEach((v, k) => g.append(el('rect', { x: 150 + (k - 4) * 16 - 7, y: 116 - v * 0.62, width: 14, height: v * 0.62, rx: 2, fill: S(1) })));
+    let d = ''; for (let x = -4.5; x <= 4.5; x += 0.1) d += (d ? 'L' : 'M') + (150 + x * 16).toFixed(1) + ' ' + (116 - 70 * Math.exp(-x * x / 4) * 0.62).toFixed(1);
+    g.append(el('path', { d, fill: 'none', stroke: 'var(--text-primary)', 'stroke-width': 1.2 }));
+  },
+  voronoi(g) {
+    for (let j = -1; j < 7; j++) for (let i = -1; i < 16; i++) {
+      const cx = i * 20 + (j % 2 ? 10 : 0), cy = j * 17.3, k = (i * 7 + j * 3) % 11, fill = k === 0 ? S(1) : k === 5 ? 'var(--critical)' : 'var(--diverge-mid)';
+      let d = ''; for (let a = 0; a < 6; a++) { const t = Math.PI / 6 + (a * Math.PI) / 3; d += (a ? 'L' : 'M') + (cx + Math.cos(t) * 10.5).toFixed(1) + ' ' + (cy + Math.sin(t) * 10.5).toFixed(1); }
+      g.append(el('path', { d: d + 'Z', fill, stroke: 'var(--surface-0)', 'stroke-width': 1.6 }));
+    }
   },
   paths(g) {
     const r = rng(12);
