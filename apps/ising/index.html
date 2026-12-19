@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnet — the Ising model</title>
+<meta name="description" content="Forty thousand tiny magnets, each copying its neighbours. Cool them past 2.269 and order appears from nowhere: a phase transition you can drive with a slider.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: min(100%, 600px); aspect-ratio: 1; display: block; margin: 0 auto; border-radius: var(--radius-sm); image-rendering: pixelated; cursor: crosshair; touch-action: none; }
+  .legend { display:flex; gap:14px; font-size:12px; color: var(--text-secondary); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · phase transitions</div>
+    <h1>Magnet</h1>
+    <p class="lede">Each square is a tiny magnet, pointing up or down, that prefers to match its four neighbours. Heat fights that. Slide the temperature across 2.27 and watch order appear out of noise.</p>
+  </header>
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px">
+    <section class="panel">
+      <canvas id="cv" aria-label="Spin grid; drag to paint spins up"></canvas>
+      <div class="legend" style="margin-top:8px"><span><i style="background:var(--critical)"></i>up</span><span><i style="background:var(--series-1)"></i>down</span></div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="hot">Random start</button>
+        <button class="btn" id="up">All up</button>
+        <span style="flex:1"></span><span class="hint">Drag to paint.</span>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Order vs temperature</h2></header>
+        <div class="legend"><span><i style="background:var(--series-1); height:3px; vertical-align:3px"></i>Onsager exact</span><span><i style="background:var(--series-2); border-radius:50%"></i>this simulation</span></div>
+        <div id="chart" style="margin-top:6px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The model</h2></header>
+        <div class="eq">E = −J Σ⟨ij⟩ sᵢ sⱼ − h Σ sᵢ
+flip if  rand < exp(−ΔE / T)
+T_c = 2 / ln(1 + √2) ≈ 2.269</div>
+        <p class="note">The Ising model (1925), solved exactly in 2-D by <a href="https://doi.org/10.1103/PhysRev.65.117">Onsager, Phys. Rev. 1944</a>; the exact magnetisation curve is from <a href="https://doi.org/10.1103/PhysRev.85.808">Yang, 1952</a>. Updates use the Metropolis rule. The orange dot is measured from this simulation (a time average of |m|); near T_c a finite grid smears the sharp edge.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<script type="module">
+// - 160×160 torus from ising.mjs; `speed` Metropolis sweeps per frame; one pixel per spin.
+// - Chart: exact Onsager |m|(T) line plus an exponential moving average of the simulated |m| at the current T.
+import { mountChrome, slider, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { el, newChart, drawAxes, scaleLinear, linePath, onResize } from '../../assets/viz.mjs';
+import { create, sweep, magnetisation, energy, onsagerM, TC } from './ising.mjs';
+
+mountChrome('Magnet');
+const $ = (id) => document.getElementById(id);
+const n = 160, r = rng(11);
+let L = create(n, r), T = 2.0, hField = 0, speed = 3, playing = true, mAvg = null;
+const cv = $('cv'), ctx = cv.getContext('2d'); cv.width = cv.height = n;
+const img = ctx.createImageData(n, n);
+const st = stats($('st'), [{ key: 'm', label: 'Magnetisation m' }, { key: 'e', label: 'Energy / spin' }]);
+const tS = slider($('ctl'), { label: 'Temperature T', min: 0.5, max: 4.5, step: 0.01, value: T, fmt: (v) => v.toFixed(2) + (Math.abs(v - TC) < 0.03 ? ' ≈ T_c' : v < TC ? ' (cold)' : ' (hot)'), onInput: (v) => { T = v; mAvg = null; drawChart(); } });
+slider($('ctl'), { label: 'Outside field h', min: -0.5, max: 0.5, step: 0.01, value: hField, fmt: (v) => v.toFixed(2), onInput: (v) => { hField = v; mAvg = null; } });
+slider($('ctl'), { label: 'Speed', min: 1, max: 8, step: 1, value: speed, fmt: (v) => v + ' sweeps/frame', onInput: (v) => { speed = v; } });
+
+const hexRGB = (s) => { const x = parseInt(s.trim().slice(1), 16); return [x >> 16, (x >> 8) & 255, x & 255]; };
+function render() {
+  const up = hexRGB(cssVar('--critical')), dn = hexRGB(cssVar('--series-1')), d = img.data;
+  for (let i = 0; i < L.s.length; i++) { const c = L.s[i] > 0 ? up : dn, o = i * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+}
+
+let cw = 0;
+function drawChart() {
+  if (!cw) return;
+  const box = $('chart'); box.textContent = '';
+  const { svg, plot } = newChart(cw, 150, { t: 8, r: 10, b: 30, l: 34 });
+  const x = scaleLinear(0.5, 4.5, plot.x0, plot.x1), y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [1, 2, 3, 4], yTicks: [0, 0.5, 1], xTitle: 'temperature T' });
+  const pts = []; for (let t = 0.5; t <= 4.5; t += 0.01) pts.push([x(t), y(onsagerM(t))]);
+  svg.append(el('line', { x1: x(TC), x2: x(TC), y1: plot.y0, y2: plot.y1, stroke: cssVar('--text-faint'), 'stroke-dasharray': '3 3' }));
+  svg.append(el('text', { x: x(TC) + 4, y: plot.y0 + 10, 'font-size': 11, fill: cssVar('--text-faint') }, ['T_c']));
+  svg.append(el('path', { d: linePath(pts), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+  if (mAvg !== null) svg.append(el('circle', { cx: x(T), cy: y(mAvg), r: 5, fill: cssVar('--series-2'), stroke: cssVar('--surface-1'), 'stroke-width': 2 }));
+  box.append(svg);
+}
+onResize($('chart'), (w) => { cw = w; drawChart(); });
+
+let tick = 0;
+function frame() {
+  if (playing) {
+    sweep(L, T, hField, r, speed);
+    const m = Math.abs(magnetisation(L)); mAvg = mAvg === null ? m : mAvg * 0.97 + m * 0.03;
+  }
+  render();
+  st.set('m', magnetisation(L).toFixed(3)); st.set('e', energy(L, hField).toFixed(3));
+  if (++tick % 10 === 0) drawChart();
+  requestAnimationFrame(frame);
+}
+
+let paint = false;
+const at = (e) => { const b = cv.getBoundingClientRect(); const x = Math.floor(((e.clientX - b.left) / b.width) * n), y = Math.floor(((e.clientY - b.top) / b.height) * n); for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) if (dx * dx + dy * dy <= 16) L.s[((y + dy + n) % n) * n + ((x + dx + n) % n)] = 1; };
+cv.addEventListener('pointerdown', (e) => { paint = true; cv.setPointerCapture(e.pointerId); at(e); });
+cv.addEventListener('pointermove', (e) => { if (paint) at(e); });
+cv.addEventListener('pointerup', () => { paint = false; });
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('hot').onclick = () => { L = create(n, r); mAvg = null; };
+$('up').onclick = () => { L = create(n, r, 'up'); mAvg = null; };
+window.addEventListener('themechange', drawChart);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

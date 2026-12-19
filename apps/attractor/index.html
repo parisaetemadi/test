@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strange Attractors — chaos in 3-D</title>
+<meta name="description" content="Thousands of particles pour through the Lorenz butterfly and three other strange attractors. Drag to spin them in 3-D; release twins a millionth apart and watch them split.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: var(--radius-sm); background:#02040a; cursor: grab; touch-action: none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math · chaos</div>
+    <h1>Strange Attractors</h1>
+    <p class="lede">Three simple equations, and a point never repeats its path yet never leaves the shape. Pour thousands of particles in, spin the shape with your finger, then release two that start a millionth apart.</p>
+  </header>
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="btn-row" style="margin-bottom:12px; align-items:center"><div class="chips" id="sys"></div><span style="flex:1"></span><div id="mode"></div></div>
+      <canvas id="cv" aria-label="Attractor in 3-D; drag to rotate"></canvas>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="reset">Restart</button>
+        <span style="flex:1"></span><span class="hint">Drag to rotate.</span>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The equations</h2></header>
+        <div class="eq" id="eq"></div>
+        <p class="note"><span id="cite"></span>. Solved with 4th-order Runge–Kutta. The “spread rate” is the largest Lyapunov exponent estimated from the simulation: two starts this far apart separate by a factor of e every 1/λ time units. That is why weather can’t be forecast weeks ahead. In <strong>Twins</strong> mode the <span style="color:var(--series-1)">blue</span> and <span style="color:var(--series-2)">orange</span> points start 10⁻⁶ apart.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<script type="module">
+// - Swarm: N particles advanced with rk4 each frame, drawn additively with a fading canvas; colour = speed on the sequential ramp.
+// - Twins: two trajectories 1e-6 apart with long trails, plus their distance as a stat. Auto-fit centre/scale from a burn-in run.
+import { mountChrome, slider, segmented, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { h } from '../../assets/viz.mjs';
+import { SYSTEMS, rk4, trajectory, project, lyapunov } from './attractor.mjs';
+
+mountChrome('Strange Attractors');
+const $ = (id) => document.getElementById(id);
+let name = 'Lorenz', mode = 'swarm', N = 3000, sub = 2, yaw = 0.6, pitch = 0.35, spin = 0.003, playing = true, P = [], twins = [], fit, lam = {};
+const cv = $('cv'), ctx = cv.getContext('2d');
+const st = stats($('st'), [{ key: 'lam', label: 'Spread rate λ' }, { key: 'gap', label: 'Twin distance' }]);
+const chips = Object.keys(SYSTEMS).map((k) => { const b = h('button', { class: 'chip', text: k, onclick: () => { name = k; load(); } }); $('sys').append(b); return b; });
+segmented($('mode'), [['swarm', 'Swarm'], ['twins', 'Twins']], mode, (v) => { mode = v; load(); });
+slider($('ctl'), { label: 'Particles', min: 500, max: 8000, step: 500, value: N, onInput: (v) => { N = v; load(); } });
+slider($('ctl'), { label: 'Speed', min: 1, max: 6, step: 1, value: sub, fmt: (v) => v + '×', onInput: (v) => { sub = v; } });
+slider($('ctl'), { label: 'Auto-spin', min: 0, max: 0.01, step: 0.001, value: spin, fmt: (v) => (v ? (v * 1000).toFixed(0) : 'off'), onInput: (v) => { spin = v; } });
+
+function load() {
+  const S = SYSTEMS[name], tr = trajectory(name, 6000);
+  const c = [0, 1, 2].map((i) => tr.reduce((a, s) => a + s[i], 0) / tr.length);
+  const r = Math.max(...tr.map((s) => Math.hypot(s[0] - c[0], s[1] - c[1], s[2] - c[2])));
+  fit = { c, k: 1 / r };
+  const R = rng(4);
+  P = Array.from({ length: N }, () => tr[Math.floor(R() * tr.length)].map((v) => v + (R() - 0.5) * 1e-3));
+  const t0 = tr.at(-1); twins = [{ s: t0.slice(), trail: [] }, { s: t0.map((v, i) => v + (i ? 0 : 1e-6)), trail: [] }];
+  lam[name] ??= lyapunov(name, 20000);
+  st.set('lam', lam[name].toFixed(3) + ' /t');
+  $('eq').textContent = S.eq; $('cite').textContent = S.cite;
+  chips.forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === name)));
+  wipe = true;
+}
+
+let W = 0, H = 0, dpr = 1, wipe = true;
+new ResizeObserver(() => { const r = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1; W = cv.width = Math.round(r.width * dpr); H = cv.height = Math.round(r.height * dpr); wipe = true; }).observe(cv);
+const scr = (s) => { const q = [0, 1, 2].map((i) => (s[i] - fit.c[i]) * fit.k); const [x, y, d] = project(q, yaw, pitch); return [W / 2 + x * H * 0.6, H / 2 + y * H * 0.6, d]; };
+const hexRGB = (s) => { const n = parseInt(s.trim().slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+
+function frame() {
+  if (!W) return requestAnimationFrame(frame);
+  const S = SYSTEMS[name];
+  if (playing) yaw += spin;
+  if (mode === 'swarm') {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = wipe ? '#02040a' : 'rgba(2,4,10,0.18)'; ctx.fillRect(0, 0, W, H); wipe = false;
+    ctx.globalCompositeOperation = 'lighter';
+    const lo = hexRGB(cssVar('--seq-300')), hi = hexRGB(cssVar('--seq-700'));
+    const sz = Math.max(1, dpr * 1.2);
+    for (const p of P) {
+      let v = 0;
+      if (playing) for (let k = 0; k < sub; k++) { const n = rk4(S.f, p, S.p, S.dt); v = Math.hypot(n[0] - p[0], n[1] - p[1], n[2] - p[2]) / S.dt; p[0] = n[0]; p[1] = n[1]; p[2] = n[2]; }
+      const f = Math.min(1, v * fit.k * 0.6), [x, y] = scr(p);
+      ctx.fillStyle = `rgba(${lo[0] + (hi[0] - lo[0]) * f | 0},${lo[1] + (hi[1] - lo[1]) * f | 0},${lo[2] + (hi[2] - lo[2]) * f | 0},0.55)`;
+      ctx.fillRect(x, y, sz, sz);
+    }
+    st.set('gap', '—');
+  } else {
+    ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#02040a'; ctx.fillRect(0, 0, W, H);
+    twins.forEach((t, i) => {
+      if (playing) for (let k = 0; k < sub * 2; k++) { t.s = rk4(S.f, t.s, S.p, S.dt); if (k % 2 === 0) { t.trail.push(t.s); if (t.trail.length > 900) t.trail.shift(); } }
+      ctx.strokeStyle = cssVar(i ? '--series-2' : '--series-1'); ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath(); t.trail.forEach((s, j) => { const [x, y] = scr(s); j ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.globalAlpha = 0.85; ctx.stroke(); ctx.globalAlpha = 1;
+      const [x, y] = scr(t.s); ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(x, y, 5 * dpr, 0, 7); ctx.fill();
+    });
+    const d = Math.hypot(...twins[0].s.map((v, i) => v - twins[1].s[i]));
+    st.set('gap', d < 1e-3 ? d.toExponential(1) : d.toFixed(2));
+  }
+  requestAnimationFrame(frame);
+}
+
+let drag = null;
+cv.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', (e) => { if (!drag) return; yaw += (e.clientX - drag[0]) * 0.008; pitch = Math.max(-1.5, Math.min(1.5, pitch + (e.clientY - drag[1]) * 0.008)); drag = [e.clientX, e.clientY]; wipe = true; });
+cv.addEventListener('pointerup', () => { drag = null; });
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('reset').onclick = load;
+load();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

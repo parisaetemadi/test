@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Honeycomb — Voronoi and Lloyd relaxation</title>
+<meta name="description" content="Scatter random points, split space into the regions closest to each, then let every point walk to the middle of its region. Chaos relaxes into a honeycomb.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #cv { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: var(--radius-sm); cursor: copy; touch-action: none; }
+  .legend { display:flex; gap:14px; font-size:12px; color: var(--text-secondary); margin-top:8px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math · geometry</div>
+    <h1>Honeycomb</h1>
+    <p class="lede">Every point owns the space closest to it. Now let each point step to the centre of its patch, again and again. The mess settles into hexagons, the same shape bees build and many tissues grow.</p>
+  </header>
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <canvas id="cv" aria-label="Voronoi cells; click to add a point"></canvas>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>4–5 sides</span><span><i style="background:var(--diverge-mid)"></i>6 sides (hexagon)</span><span><i style="background:var(--critical)"></i>7+ sides</span></div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <button class="btn primary" id="play">▶ Relax</button>
+        <button class="btn" id="step">One step</button>
+        <button class="btn" id="scatter">Scatter</button>
+        <span style="flex:1"></span><span class="hint">Click to add a point.</span>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Controls</h2></header>
+        <div id="ctl"></div>
+        <div id="st"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Sides per cell</h2></header>
+        <div id="hist"></div>
+        <p class="note">Counted from this diagram, cells touching the frame left out. Any big map of convex cells averages close to six sides (a consequence of Euler’s formula).</p>
+      </div>
+      <div class="panel">
+        <header><h2>The method</h2></header>
+        <div class="eq">cellᵢ = points nearer pᵢ than any pⱼ
+pᵢ ← centroid(cellᵢ)</div>
+        <p class="note">Voronoi diagrams (Voronoi, 1908); the relaxation is <a href="https://doi.org/10.1109/TIT.1982.1056489">Lloyd’s algorithm, IEEE Trans. Inf. Theory 1982</a>. Each step lowers the “spread” number: the average squared distance from a pixel to its point. In 2-D the best possible layout is hexagonal (Fejes Tóth).</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<script type="module">
+// - Raster Voronoi from voronoi.mjs at 360×270; fills by side count on a diverging ramp centred on 6, dark lead lines where labels change.
+// - Relax runs one Lloyd step every few frames so the motion is visible.
+import { mountChrome, slider, stats, cssVar, rng } from '../../assets/lab.mjs';
+import { el, newChart, scaleLinear, onResize } from '../../assets/viz.mjs';
+import { sites, label, lloyd, energy, sides } from './voronoi.mjs';
+
+mountChrome('Honeycomb');
+const $ = (id) => document.getElementById(id);
+const W = 360, H = 270;
+let n = 160, S, L, sd, playing = false, iter = 0, seed = 3;
+const cv = $('cv'), ctx = cv.getContext('2d'); cv.width = W * 2; cv.height = H * 2;
+const off = new OffscreenCanvas(W, H), octx = off.getContext('2d'), img = octx.createImageData(W, H);
+const st = stats($('st'), [{ key: 'hex', label: 'Hexagons' }, { key: 'e', label: 'Spread' }, { key: 'it', label: 'Steps' }]);
+slider($('ctl'), { label: 'Points', min: 20, max: 600, step: 10, value: n, onInput: (v) => { n = v; scatter(); } });
+
+function scatter() { S = sites(n, W, H, rng(seed++)); iter = 0; update(); }
+function update() { L = label(S, W, H); sd = sides(L, S.length, W, H); draw(); }
+
+const hexRGB = (s) => { const x = parseInt(s.trim().slice(1), 16); return [x >> 16, (x >> 8) & 255, x & 255]; };
+const mix = (a, b, f) => a.map((v, i) => v + (b[i] - v) * f);
+function draw() {
+  const blue = hexRGB(cssVar('--series-1')), red = hexRGB(cssVar('--critical')), mid = hexRGB(cssVar('--diverge-mid')), frame = hexRGB(cssVar('--surface-2')), lead = hexRGB(cssVar('--surface-0'));
+  const col = sd.map((k) => (k < 0 ? frame : k === 6 ? mid : k < 6 ? mix(mid, blue, Math.min(1, (6 - k) / 2)) : mix(mid, red, Math.min(1, (k - 6) / 2))));
+  const d = img.data;
+  for (let i = 0; i < L.length; i++) {
+    const x = i % W, a = L[i], o = i * 4;
+    const edge = (x + 1 < W && L[i + 1] !== a) || (i + W < L.length && L[i + W] !== a);
+    const c = edge ? lead : col[a];
+    d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  ctx.fillStyle = cssVar('--surface-0');
+  for (const [x, y] of S) { ctx.beginPath(); ctx.arc(x * 2, y * 2, 2.2, 0, 7); ctx.fill(); }
+  const inner = sd.filter((k) => k > 0);
+  st.set('hex', inner.length ? Math.round((inner.filter((k) => k === 6).length / inner.length) * 100) + '%' : '—');
+  st.set('e', energy(S, L, W).toFixed(1)); st.set('it', String(iter));
+  drawHist(inner);
+}
+
+let hw = 0;
+function drawHist(inner) {
+  if (!hw) return;
+  const box = $('hist'); box.textContent = '';
+  const counts = [3, 4, 5, 6, 7, 8, 9].map((k) => inner.filter((v) => v === k).length);
+  const { svg, plot } = newChart(hw, 120, { t: 14, r: 6, b: 20, l: 6 });
+  const x = scaleLinear(2.5, 9.5, plot.x0, plot.x1), y = scaleLinear(0, Math.max(1, ...counts), plot.y1, plot.y0), bw = x(1) - x(0) - 4;
+  counts.forEach((c, i) => {
+    const k = i + 3, fill = k === 6 ? cssVar('--diverge-mid') : k < 6 ? cssVar('--series-1') : cssVar('--critical');
+    svg.append(el('rect', { x: x(k) - bw / 2, y: y(c), width: bw, height: Math.max(0, plot.y1 - y(c)), rx: 3, fill }));
+    svg.append(el('text', { x: x(k), y: plot.y1 + 14, 'text-anchor': 'middle', 'font-size': 11, fill: cssVar('--text-secondary') }, [String(k)]));
+    if (c) svg.append(el('text', { x: x(k), y: y(c) - 3, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-faint') }, [String(c)]));
+  });
+  box.append(svg);
+}
+onResize($('hist'), (w) => { hw = w; if (L) draw(); });
+
+let tick = 0;
+function frame() {
+  if (playing && ++tick % 4 === 0) { S = lloyd(S, W, H, L); iter++; update(); }
+  requestAnimationFrame(frame);
+}
+$('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '❚❚ Pause' : '▶ Relax'; };
+$('step').onclick = () => { S = lloyd(S, W, H, L); iter++; update(); };
+$('scatter').onclick = scatter;
+cv.addEventListener('pointerdown', (e) => { const b = cv.getBoundingClientRect(); S = S.concat([[((e.clientX - b.left) / b.width) * W, ((e.clientY - b.top) / b.height) * H]]); update(); });
+window.addEventListener('themechange', () => draw());
+scatter();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
