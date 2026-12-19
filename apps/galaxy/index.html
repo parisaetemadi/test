@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galaxy Crash — colliding galaxies, tidal tails and rings</title>
+<meta name="description" content="Crash two spiral galaxies and watch tidal tails, bridges and ring galaxies form. Twenty thousand stars, Toomre's 1972 method or full self-gravity with a Barnes–Hut tree. Spin the camera in 3D.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .hint { font-size: 12.5px; color: var(--text-faint); }
+  .stage { position: relative; border-radius: var(--radius-sm); overflow: hidden; background: #04050a; margin-top: 12px; }
+  #cv { width: 100%; aspect-ratio: 16 / 9; display:block; touch-action: none; cursor: grab; }
+  .hud { position:absolute; left:12px; top:10px; font: 12px ui-monospace, monospace; color:#9aa3b5; pointer-events:none; line-height:1.6; }
+  .hud b { color:#e8ecf3; font-weight:600; }
+  .key { position:absolute; right:12px; top:10px; display:flex; gap:12px; font-size:12px; color:#9aa3b5; pointer-events:none; }
+  .key i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  .two { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px; margin-top: 18px; }
+  .side { display:grid; grid-template-columns: minmax(0,1fr) 300px; gap: 18px; }
+  @media (max-width: 900px) { .two, .side { grid-template-columns: minmax(0,1fr); } }
+  .gname { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 2px; }
+  .fate { margin: 10px 0; }
+  .fate .row { display:flex; height: 14px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--surface-0); margin-top: 4px; }
+  .fate .row i { display:block; height:100%; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · astronomy</div>
+    <h1>Galaxy Crash</h1>
+    <p class="lede">When two galaxies pass close, gravity tears long tails of stars out of them, builds bridges between them, or punches a ring through one. Pick an encounter, then drag to look around in 3D.</p>
+  </header>
+
+  <div class="side">
+    <section class="panel">
+      <div class="bar"><span class="hint">Encounters:</span><div class="chips" id="presets"></div></div>
+      <div class="stage">
+        <canvas id="cv" aria-label="Two galaxies colliding, drawn as thousands of stars"></canvas>
+        <div class="hud" id="hud"></div>
+        <div class="key" id="key"></div>
+      </div>
+      <div class="bar" style="margin-top:10px">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="restart">Restart</button>
+        <div id="view"></div>
+        <div id="colour"></div>
+      </div>
+      <p class="note" id="note" style="margin-top:8px"></p>
+    </section>
+    <aside class="panel">
+      <header><h2>Set up the encounter</h2></header>
+      <div id="mode"></div>
+      <div id="ctl"></div>
+      <label class="switch" style="margin-top:6px"><input type="checkbox" id="retro"> Orange disk spins backwards</label>
+      <p class="note">Changes restart the encounter. Angles tilt each disk against the plane of the orbit.</p>
+    </aside>
+  </div>
+
+  <div class="two">
+    <section class="panel">
+      <header><h2>Distance between the two centres</h2></header>
+      <div id="sep"></div>
+      <p class="note" id="sepNote">The orbit is parabolic: on their own, the two cores would meet once and part for ever. In self-gravity mode they lose energy to the stars and can fall back and merge.</p>
+    </section>
+    <section class="panel">
+      <header><h2>Where the stars went</h2></header>
+      <div id="fates"></div>
+      <div class="legend" id="fateLegend"></div>
+      <p class="note">Each star's energy relative to each centre: negative means bound. Stars bound to neither have been flung into the tails and will drift away.</p>
+    </section>
+  </div>
+
+  <div class="two">
+    <section class="panel">
+      <header><h2>The model</h2></header>
+      <div class="eq">a_i = Σ_j G m_j (r_j − r_i) / (|r_j − r_i|² + ε²)^{3/2}
+Leapfrog:  v += a·dt/2;  r += v·dt;  v += a(r)·dt/2
+Restricted: only the two cores have mass (Toomre & Toomre 1972)
+Self-gravity: every star has mass; far groups of stars are
+  lumped into one when (cell size / distance) < θ  (Barnes–Hut)</div>
+      <p class="note">Units: G = 1, each big galaxy has mass 1 and disk radius 1. The cores start 5–6 units apart on a parabolic orbit; ε softens close passes. Disks start cold and circular. The numbers on screen come from this simulation, not from observations.</p>
+      <div id="perf" class="hint"></div>
+    </section>
+    <section class="panel">
+      <header><h2>Sources</h2></header>
+      <ul class="note" style="padding-left:18px; margin:0; line-height:1.7">
+        <li>Toomre &amp; Toomre, <a href="https://doi.org/10.1086/151823">Galactic bridges and tails, ApJ 178:623 (1972)</a></li>
+        <li>Lynds &amp; Toomre, <a href="https://doi.org/10.1086/154780">On the interpretation of ring galaxies, ApJ 209:382 (1976)</a></li>
+        <li>Barnes &amp; Hut, <a href="https://doi.org/10.1038/324446a0">A hierarchical O(N log N) force-calculation algorithm, Nature 324:446 (1986)</a></li>
+        <li>Leapfrog integration: Hut, Makino &amp; McMillan, <a href="https://doi.org/10.1086/187889">ApJ 443:L93 (1995)</a></li>
+      </ul>
+    </section>
+  </div>
+</main>
+<script type="module">
+// - Simulation lives in galaxy.mjs; this page owns the camera, the star renderer and the panels.
+// - Stars are splatted into a float buffer with additive light, tone-mapped (1 − e^(−x)), then blurred once for glow.
+// - Steps per frame adapt to mode: restricted runs several cheap steps, self-gravity one tree step.
+import { mountChrome, slider, segmented, cssVar } from '../../assets/lab.mjs';
+import { h, el, newChart, drawAxes, scaleLinear, linePath, onResize } from '../../assets/viz.mjs';
+import * as G from './galaxy.mjs';
+mountChrome('Galaxy Crash');
+const $ = (id) => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), glowCv = document.createElement('canvas'), gctx = glowCv.getContext('2d');
+const COL = { 0: [0.25, 0.6, 1.0], 1: [1.0, 0.5, 0.18], cap: [0.1, 0.85, 0.6], lost: [0.95, 0.35, 0.65] };
+let P = { ...G.PRESETS['Tidal tails'] }, preset = 'Tidal tails', mode = 'restricted', S = null, playing = true, speed = 1, colourBy = 'galaxy';
+let yaw = 0.35, pitch = 0.95, zoom = 1, view = 'free', hist = [], fate = null, frame = 0, buf = null, img = null, stepMs = 0;
+const NSTARS = { restricted: 20000, self: 3000 };
+
+// ---------- controls ----------
+for (const name of Object.keys(G.PRESETS)) $('presets').append(h('button', { class: 'chip', text: name, onclick: () => { preset = name; P = { ...G.PRESETS[name] }; mode = P.mode || 'restricted'; buildMode(); syncCtl(); restart(); if (P.cam) [yaw, pitch] = P.cam; } }));
+const markPreset = () => [...$('presets').children].forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === preset)));
+function buildMode() { $('mode').replaceChildren(); segmented($('mode'), [['restricted', '20,000 stars (Toomre)'], ['self', '3,000 stars, full gravity']], mode, (v) => { mode = v; restart(); }); }
+buildMode();
+const ctl = {};
+const add = (key, label, min, max, step, fmt) => { ctl[key] = slider($('ctl'), { label, min, max, step, value: P[key], fmt, onInput: (v) => { P[key] = v; preset = null; markPreset(); restart(); } }); };
+const deg = (v) => v + '°';
+add('m2', 'Mass of the orange galaxy', 0.1, 1.5, 0.05, (v) => v.toFixed(2) + ' × blue');
+add('q', 'Closest approach', 0, 3, 0.05, (v) => (v < 1e-3 ? 'head-on' : v.toFixed(2) + ' disk radii'));
+add('i1', 'Blue disk tilt', -90, 90, 1, deg); add('w1', 'Blue disk turn', -180, 180, 1, deg);
+add('i2', 'Orange disk tilt', -90, 90, 1, deg); add('w2', 'Orange disk turn', -180, 180, 1, deg);
+slider($('ctl'), { label: 'Speed', min: 0.25, max: 4, step: 0.25, value: speed, fmt: (v) => v + '×', onInput: (v) => { speed = v; } });
+$('retro').onchange = (e) => { P.retro2 = e.target.checked; preset = null; markPreset(); restart(); };
+function syncCtl() { for (const k in ctl) ctl[k].set(P[k] ?? 0); $('retro').checked = !!P.retro2; }
+segmented($('view'), [['free', 'Free'], ['face', 'From above'], ['edge', 'Edge on']], view, (v) => { view = v; if (v === 'face') { yaw = 0; pitch = Math.PI / 2; } if (v === 'edge') { yaw = 0; pitch = 0.02; } });
+segmented($('colour'), [['galaxy', 'Colour: home galaxy'], ['fate', 'Colour: fate']], colourBy, (v) => { colourBy = v; legend(); });
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('restart').onclick = () => restart();
+function legend() {
+  const dot = (c, t) => h('span', {}, [h('i', { style: `background:rgb(${c.map((v) => (v * 255) | 0)})` }), t]);
+  $('key').replaceChildren(...(colourBy === 'galaxy' ? [dot(COL[0], 'Blue galaxy'), dot(COL[1], 'Orange galaxy')] : [dot(COL[0], 'Home: blue'), dot(COL[1], 'Home: orange'), dot(COL.cap, 'Captured'), dot(COL.lost, 'Flung out')]));
+}
+
+function restart() {
+  markPreset();
+  S = G.setup({ ...P, m1: 1, stars: NSTARS[mode], selfGrav: mode === 'self', eps: 0.1, seed: 4 });
+  G.accel(S); hist = []; fate = null; frame = 0;
+  $('note').textContent = preset ? G.PRESETS[preset].note : 'Your own encounter.';
+}
+
+// ---------- camera ----------
+let drag = null;
+cv.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY, yaw, pitch]; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
+cv.addEventListener('pointermove', (e) => { if (!drag) return; yaw = drag[2] + (e.clientX - drag[0]) * 0.008; pitch = Math.max(-1.55, Math.min(1.57, drag[3] + (e.clientY - drag[1]) * 0.008)); });
+const endDrag = () => { drag = null; cv.style.cursor = 'grab'; };
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(5, zoom * Math.exp(-e.deltaY * 0.0012))); }, { passive: false });
+
+// ---------- render ----------
+let W = 0, Hh = 0;
+function size() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 1.5);
+  W = cv.width = Math.round(r.width * dpr); Hh = cv.height = Math.round((r.width * 9 / 16) * dpr);
+  glowCv.width = W >> 2; glowCv.height = Hh >> 2;
+  buf = new Float32Array(W * Hh * 3); img = ctx.createImageData(W, Hh);
+}
+function render() {
+  if (!S || !buf) return;
+  buf.fill(0);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), sc = (Math.min(W, Hh * 16 / 9) / 11) * zoom;
+  const cxm = (S.pos[0] * S.mass[0] + S.pos[3] * S.mass[1]) / (S.mass[0] + S.mass[1]), cym = (S.pos[1] * S.mass[0] + S.pos[4] * S.mass[1]) / (S.mass[0] + S.mass[1]), czm = (S.pos[2] * S.mass[0] + S.pos[5] * S.mass[1]) / (S.mass[0] + S.mass[1]);
+  const bright = (mode === 'self' ? 1.1 : 0.32) * Math.max(0.6, zoom ** 0.5) * (W / 1100);
+  const proj = (i) => {
+    const x = S.pos[3 * i] - cxm, y = S.pos[3 * i + 1] - cym, z = S.pos[3 * i + 2] - czm;
+    const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+    return [W / 2 + x1 * sc, Hh / 2 - (z * cp - y1 * sp) * sc];
+  };
+  for (let i = 2; i < S.n; i++) {
+    const [px, py] = proj(i), ix = px | 0, iy = py | 0;
+    if (ix < 0 || iy < 0 || ix >= W - 1 || iy >= Hh - 1) continue;
+    const f = colourBy === 'fate' && fate ? fate[i] : 0, c = f === 1 ? COL.cap : f === 2 ? COL.lost : COL[S.gal[i]];
+    const fx = px - ix, fy = py - iy, ws = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy], offs = [0, 1, W, W + 1];
+    for (let k = 0; k < 4; k++) { const o = (iy * W + ix + offs[k]) * 3, wv = ws[k] * bright; buf[o] += c[0] * wv; buf[o + 1] += c[1] * wv; buf[o + 2] += c[2] * wv; }
+  }
+  const d = img.data;
+  for (let p = 0, q = 0; p < buf.length; p += 3, q += 4) {
+    d[q] = 255 * (1 - Math.exp(-buf[p])); d[q + 1] = 255 * (1 - Math.exp(-buf[p + 1])); d[q + 2] = 255 * (1 - Math.exp(-buf[p + 2])); d[q + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  gctx.clearRect(0, 0, glowCv.width, glowCv.height); gctx.drawImage(cv, 0, 0, glowCv.width, glowCv.height);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.filter = 'blur(6px)'; ctx.globalAlpha = 0.85; ctx.drawImage(glowCv, 0, 0, W, Hh); ctx.restore();
+  for (const c of [0, 1]) { const [px, py] = proj(c); ctx.beginPath(); ctx.arc(px, py, 3 * (W / 1100) + 1, 0, Math.PI * 2); ctx.fillStyle = '#fff8e8'; ctx.shadowColor = '#fff'; ctx.shadowBlur = 12; ctx.fill(); ctx.shadowBlur = 0; }
+  $('hud').innerHTML = `time <b>${S.t.toFixed(2)}</b> · separation <b>${G.separation(S).toFixed(2)}</b><br>${S.n - 2} stars · ${mode === 'self' ? 'Barnes–Hut θ = 0.7' : 'two massive cores'}`;
+}
+
+// ---------- panels ----------
+function sepChart() {
+  const box = $('sep'), w = box.clientWidth || 500, { svg, plot } = newChart(w, 190, { t: 10, r: 12, b: 32, l: 38 });
+  const tmax = P.end || 16, x = scaleLinear(0, tmax, plot.x0, plot.x1), y = scaleLinear(0, Math.max(6.5, ...hist.map((p) => p[1])), plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTitle: 'Time (simulation units)', yTitle: 'Separation', yFmt: (v) => v });
+  if (hist.length > 1) svg.append(el('path', { d: linePath(hist.map(([t, s]) => [x(t), y(s)])), fill: 'none', stroke: 'var(--series-1)', 'stroke-width': 2 }));
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(P.q), y2: y(P.q), stroke: 'var(--text-faint)', 'stroke-dasharray': '4 3' }));
+  svg.append(el('text', { class: 'tick', x: plot.x1 - 4, y: y(P.q) - 4, 'text-anchor': 'end' }, 'planned closest approach'));
+  box.replaceChildren(svg);
+}
+function fatePanel() {
+  const f = G.fates(S), names = ['Blue galaxy', 'Orange galaxy'], cols = [[COL[0], COL[1]], [COL[1], COL[0]]];
+  const rgb = (c) => `rgb(${c.map((v) => (v * 255) | 0)})`;
+  $('fates').replaceChildren(...f.map((row, g) => {
+    const tot = row[0] + row[1] + row[2] || 1;
+    return h('div', { class: 'fate' }, [
+      h('div', { class: 'gname', text: `${names[g]} · ${Math.round(100 * row[0] / tot)}% still home`, style: `color:${rgb(COL[g])}` }),
+      h('div', { class: 'row' }, [[row[0], cols[g][0]], [row[1], COL.cap], [row[2], COL.lost]].filter(([v]) => v).map(([v, c]) => h('i', { style: `width:${(100 * v) / tot}%; background:${rgb(c)}`, title: v + ' stars' }))),
+    ]);
+  }));
+  $('fateLegend').replaceChildren(...[['Still bound to home', null], ['Captured by the other', COL.cap], ['Flung out (tails)', COL.lost]].map(([t, c]) => h('span', {}, [h('i', { style: c ? `background:${rgb(c)}` : `background:linear-gradient(90deg, ${rgb(COL[0])} 50%, ${rgb(COL[1])} 50%)` }), t])));
+}
+
+// ---------- loop ----------
+function tick() {
+  if (S && playing && S.t < (P.end || 16)) {
+    const dt = P.dt || 0.01, t0 = performance.now(), n = Math.max(1, Math.round((speed * 0.01) / dt));
+    for (let k = 0; k < n; k++) G.step(S, dt);
+    stepMs = 0.9 * stepMs + 0.1 * ((performance.now() - t0) / n);
+    if (frame % 3 === 0) hist.push([S.t, G.separation(S)]);
+    if (frame % 15 === 0) { fate = G.fateOf(S, undefined, fate || undefined); fatePanel(); sepChart(); $('perf').textContent = `${stepMs.toFixed(1)} ms per step on this device.`; }
+    frame++;
+  }
+  render();
+  requestAnimationFrame(tick);
+}
+onResize(cv, () => { size(); render(); });
+legend(); syncCtl(); restart(); [yaw, pitch] = P.cam; size(); tick();
+</script>
+</body>
+</html>
