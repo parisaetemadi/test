@@ -7,6 +7,11 @@ export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algori
 
 export const LABS = [
   {
+    slug: 'optics', title: 'Light Bench', group: 'Physics & nature', art: 'optics',
+    blurb: 'An optics table: split white light with a prism, find the 42° rainbow inside a raindrop, focus with lenses and mirrors, trap a laser in a fibre. Real glass data, every number checked against theory.',
+    tags: ['optics', 'ray tracing', 'dispersion'],
+  },
+  {
     slug: 'synth', title: 'Patchbay', group: 'Sound', art: 'synth',
     blurb: 'A modular synthesizer: drag cables between oscillators, filters, envelopes and a step sequencer. See every waveform, filter curve and spectrum live, and share a patch as a link.',
     tags: ['synthesis', 'Web Audio', 'signal processing'],
