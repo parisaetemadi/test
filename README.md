@@ -1,14 +1,22 @@
 # Lab
 
-Thirteen interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
+Twenty-one interactive browser labs: models you can touch. Plain HTML, CSS and ES modules, no build step, no network calls.
 
 **Live:** https://parisaetemadi.github.io/test/
 
 | Lab | Topic | What it does |
 |---|---|---|
+| [Ink](https://parisaetemadi.github.io/test/apps/fluid/) | Physics & nature | Stir water with your finger and drop ink. A real Navier–Stokes fluid solver (Stam’s stable fluids) runs live, swirls and all. |
+| [Infinite Zoom](https://parisaetemadi.github.io/test/apps/fractal/) | Math & art | Fly into the Mandelbrot set on your GPU. Click any point to follow its orbit and see the Julia set it belongs to. |
+| [Chaos](https://parisaetemadi.github.io/test/apps/chaos/) | Physics & nature | A hundred double pendulums released a billionth of a radian apart. Watch identical starts become total disagreement, and measure how fast. |
+| [Flock](https://parisaetemadi.github.io/test/apps/flock/) | Physics & nature | Hundreds of birds, three local rules, no leader. Tune separation, alignment and cohesion, then chase them as a hawk. |
+| [Epicycles](https://parisaetemadi.github.io/test/apps/fourier/) | Math & art | Draw any shape and watch a chain of spinning circles redraw it. The Fourier transform, made visible. |
+| [Groove](https://parisaetemadi.github.io/test/apps/groove/) | Sound | A beat machine built from maths: Euclidean rhythm rings, a melody locked to a scale, every sound synthesised live. |
+| [Pathfinder](https://parisaetemadi.github.io/test/apps/paths/) | Algorithms | Breadth-first, Dijkstra, A* and greedy search race through the same maze. Paint walls and mud and see who wins and who’s right. |
 | [Epidemic Lab](https://parisaetemadi.github.io/test/apps/epidemic/) | Health & epi | Watch an outbreak spread through 1,200 agents, then bend the curve with vaccination, distancing and isolation. A SEIR model runs alongside as a check. |
 | [Neuron Lab](https://parisaetemadi.github.io/test/apps/neuron/) | Brain | The Hodgkin–Huxley equations, live. Inject current, block sodium or potassium channels and watch the action potential and its gates respond. |
 | [Test Accuracy](https://parisaetemadi.github.io/test/apps/bayes/) | Health & epi | Why a 99%-accurate test can still be wrong most of the time. Move prevalence, sensitivity and specificity and see 1,000 people sort into true and false results. |
+| [Causal Lab](https://parisaetemadi.github.io/test/apps/causal/) | Health & epi | A treatment that helps every group can look harmful overall. Build a confounder, watch the crude comparison lie, then adjust and recover the truth. |
 | [Survival Lab](https://parisaetemadi.github.io/test/apps/survival/) | Health & epi | Simulate a two-arm trial with censoring, then read it the way a paper does: Kaplan–Meier curves, number at risk, median survival and a log-rank test. |
 | [Power & Sample Size](https://parisaetemadi.github.io/test/apps/power/) | Health & epi | How many people does a study need? Power curves for comparing two proportions or two means, with the null and alternative distributions drawn. |
 | [PHI Scrubber](https://parisaetemadi.github.io/test/apps/deident/) | Health & epi | Paste a clinical note and watch names, dates, phone numbers, addresses and IDs get found and replaced — all in your browser, nothing sent anywhere. |

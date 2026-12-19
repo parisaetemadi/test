@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaos — a hundred double pendulums</title>
+<meta name="description" content="Release a hundred double pendulums a billionth of a radian apart and watch determinism turn into unpredictability.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .stage { position: relative; }
+  #cv { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: var(--radius-sm); background: var(--surface-0); cursor: grab; touch-action: none; }
+  .hint-over { position:absolute; left:12px; top:12px; font-size:12px; color: var(--text-secondary); background: var(--surface-2); padding: 4px 10px; border-radius: 999px; pointer-events:none; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Physics · chaos theory</div>
+    <h1>Chaos</h1>
+    <p class="lede">Two rods, two weights, and fixed equations, yet you can't predict where it goes. Release many pendulums that start almost identically and watch them separate.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px">
+    <section class="grid">
+      <div class="panel">
+        <div class="stage">
+          <canvas id="cv" aria-label="Animated double pendulums; drag to set the starting angle"></canvas>
+          <div class="hint-over" id="hint">drag a bob to set the start</div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn primary" id="play">❚❚ Pause</button>
+          <button class="btn" id="restart">Restart</button>
+          <button class="btn" id="trails">Trails: on</button>
+        </div>
+        <div id="st" style="margin-top:14px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>How fast they separate</h2><span class="hint">spread of both angles across the fan, log scale</span></header>
+        <div id="div"></div>
+        <p class="note">The straight climb on a log axis is exponential growth: the gap multiplies by e every 1/λ seconds. It levels off when the pendulums are scattered over every possible position. The dashed line is λ, measured from two neighbouring runs.</p>
+      </div>
+    </section>
+
+    <aside class="grid sticky-side">
+      <div class="panel">
+        <header><h2>Set-up</h2></header>
+        <div id="ctl"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Colour</h2></header>
+        <p class="note" style="margin-top:0">Each pendulum's colour shows its starting offset: <span style="color:var(--series-1)">blue</span> started a hair to the left, <span style="color:var(--critical)">red</span> a hair to the right, gray in the middle.</p>
+      </div>
+      <div class="panel">
+        <header><h2>The equations</h2></header>
+        <div class="eq">δ = θ₁ − θ₂
+D = 2m₁ + m₂ − m₂cos 2δ
+θ₁'' l₁D = −g(2m₁+m₂)sin θ₁
+         − m₂g sin(θ₁ − 2θ₂)
+         − 2m₂ sin δ (ω₂²l₂
+                     + ω₁²l₁cos δ)
+θ₂'' l₂D = 2 sin δ (ω₁²l₁(m₁+m₂)
+         + g(m₁+m₂)cos θ₁
+         + ω₂²l₂m₂cos δ)</div>
+        <p class="note">Derived from the Lagrangian of two point masses on rigid, massless rods. Integrated with 4th-order Runge–Kutta at 1 ms steps; the energy readout shows the numerical drift stays tiny. λ uses the Benettin method of renormalising two neighbouring runs.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Animates a fan of pendulums whose θ₁ differ by up to `spread`; tracks the spread of θ₂ over time.
+// - Colours use the diverging blue↔gray↔red ramp because offsets are signed around zero.
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { el, newChart, drawAxes, scaleLinear, scaleLog, onResize, linePath } from '../../assets/viz.mjs';
+import { DEFAULT, rk4, energy, positions, fan, lyapunov } from './chaos.mjs';
+
+mountChrome('Chaos');
+const $ = (id) => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const trailCv = document.createElement('canvas'), tctx = trailCv.getContext('2d');
+
+let P = { ...DEFAULT };
+let start = { t1: 2.2, t2: 2.6 };
+let N = 100, spreadExp = -9, speed = 1, trails = true, playing = true;
+
+const ctl = $('ctl');
+const S = {
+  n: slider(ctl, { label: 'Pendulums', min: 1, max: 300, step: 1, value: N, onInput: (v) => { N = v; restart(); } }),
+  spread: slider(ctl, { label: 'Starting difference', min: -12, max: -1, step: 1, value: spreadExp, fmt: (v) => `10^${v} rad`, sub: 'Total spread of the first angle across the fan', onInput: (v) => { spreadExp = v; restart(); } }),
+  ratio: slider(ctl, { label: 'Lower rod length', min: 0.3, max: 2, step: 0.05, value: 1, fmt: (v) => v.toFixed(2) + ' × upper', onInput: (v) => { P.l2 = v; restart(); } }),
+  mass: slider(ctl, { label: 'Lower mass', min: 0.2, max: 4, step: 0.1, value: 1, fmt: (v) => v.toFixed(1) + ' × upper', onInput: (v) => { P.m2 = v; restart(); } }),
+  g: slider(ctl, { label: 'Gravity', min: 1, max: 25, step: 0.1, value: 9.81, fmt: (v) => v.toFixed(1) + ' m/s²', onInput: (v) => { P.g = v; restart(); } }),
+  speed: slider(ctl, { label: 'Playback speed', min: 0.1, max: 3, step: 0.1, value: 1, fmt: (v) => v.toFixed(1) + '×', onInput: (v) => { speed = v; } }),
+};
+const st = stats($('st'), [{ key: 't', label: 'Time', unit: 's' }, { key: 'lam', label: 'Lyapunov λ', unit: '/s' }, { key: 'hor', label: 'Predictable for', unit: 's' }, { key: 'e', label: 'Energy drift' }]);
+
+let states = [], t = 0, hist = [], e0 = 0, lam = NaN;
+function restart() {
+  states = fan(N, start.t1, start.t2, 10 ** spreadExp);
+  cols = colors();
+  t = 0; hist = [];
+  e0 = energy(states[0], P);
+  tctx.clearRect(0, 0, trailCv.width, trailCv.height);
+  lam = lyapunov([start.t1, start.t2, 0, 0], P, { T: 20 });
+  st.set('lam', Number.isFinite(lam) ? lam.toFixed(2) : '—');
+  // Time for a gap of 10^spread to reach ~1 rad, if λ > 0.
+  st.set('hor', lam > 0.05 ? (Math.log(1 / 10 ** spreadExp) / lam).toFixed(1) : '∞');
+  drawDiv();
+}
+
+function colors() {
+  const a = hex(cssVar('--series-1')), m = hex(cssVar('--diverge-mid')), b = hex(cssVar('--critical'));
+  return states.map((_, i) => {
+    const u = N > 1 ? i / (N - 1) : 0.5;
+    const [p, q, k] = u < 0.5 ? [a, m, u * 2] : [m, b, (u - 0.5) * 2];
+    return `rgb(${p.map((v, j) => Math.round(v + (q[j] - v) * k)).join(',')})`;
+  });
+}
+function hex(s) { s = s.trim(); const n = parseInt(s.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+let cols = [];
+
+function geom() {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) {
+    cv.width = trailCv.width = Math.round(w * dpr);
+    cv.height = trailCv.height = Math.round(h * dpr);
+  }
+  const scale = (Math.min(w, h) * 0.46) / (P.l1 + P.l2);
+  return { w, h, dpr, ox: w / 2, oy: h * 0.42, scale };
+}
+
+function frame() {
+  const g = geom();
+  if (!g.w || !g.h) return requestAnimationFrame(frame);
+  if (playing) {
+    const steps = Math.round(16 * speed);
+    for (let k = 0; k < steps; k++) states = states.map((s) => rk4(s, P, 0.001));
+    t += steps * 0.001;
+    if (hist.length === 0 || t - hist.at(-1)[0] > 0.05) {
+      const circSd = (k) => {
+        const th = states.map((s) => s[k]);
+        const mean = Math.atan2(th.reduce((a, v) => a + Math.sin(v), 0), th.reduce((a, v) => a + Math.cos(v), 0));
+        return th.reduce((a, v) => a + Math.atan2(Math.sin(v - mean), Math.cos(v - mean)) ** 2, 0) / N;
+      };
+      const sd = N > 1 ? Math.sqrt(circSd(0) + circSd(1)) : 0;
+      hist.push([t, Math.max(1e-13, sd)]);
+      if (hist.length % 6 === 0) drawDiv();
+    }
+    st.set('t', t.toFixed(1));
+    st.set('e', ((energy(states[0], P) - e0) / Math.abs(e0 || 1)).toExponential(1));
+  }
+  ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  ctx.clearRect(0, 0, g.w, g.h);
+  if (trails) {
+    tctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+    tctx.globalCompositeOperation = 'destination-out';
+    tctx.fillStyle = 'rgba(0,0,0,0.02)';
+    tctx.fillRect(0, 0, g.w, g.h);
+    tctx.globalCompositeOperation = 'source-over';
+    states.forEach((s, i) => {
+      const [, , x2, y2] = positions(s, P);
+      tctx.fillStyle = cols[i];
+      tctx.beginPath(); tctx.arc(g.ox + x2 * g.scale, g.oy + y2 * g.scale, 1.3, 0, 7); tctx.fill();
+    });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(trailCv, 0, 0);
+    ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  }
+  ctx.lineWidth = N > 60 ? 1 : 1.6;
+  ctx.globalAlpha = N > 60 ? 0.55 : 0.9;
+  states.forEach((s, i) => {
+    const [x1, y1, x2, y2] = positions(s, P);
+    ctx.strokeStyle = cols[i];
+    ctx.beginPath();
+    ctx.moveTo(g.ox, g.oy);
+    ctx.lineTo(g.ox + x1 * g.scale, g.oy + y1 * g.scale);
+    ctx.lineTo(g.ox + x2 * g.scale, g.oy + y2 * g.scale);
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+  states.forEach((s, i) => {
+    const [, , x2, y2] = positions(s, P);
+    ctx.fillStyle = cols[i];
+    ctx.beginPath(); ctx.arc(g.ox + x2 * g.scale, g.oy + y2 * g.scale, N > 60 ? 2.5 : 4, 0, 7); ctx.fill();
+  });
+  ctx.fillStyle = cssVar('--text-primary');
+  ctx.beginPath(); ctx.arc(g.ox, g.oy, 4, 0, 7); ctx.fill();
+  requestAnimationFrame(frame);
+}
+
+let divW = 0;
+function drawDiv() {
+  if (!divW) return;
+  const box = $('div');
+  box.textContent = '';
+  const tMax = Math.max(10, hist.length ? hist.at(-1)[0] : 0);
+  const { svg, plot } = newChart(divW, 200, { t: 12, r: 16, b: 34, l: 52 });
+  const x = scaleLinear(0, tMax, plot.x0, plot.x1);
+  const y = scaleLog(1e-13, 10, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [1e-12, 1e-9, 1e-6, 1e-3, 1], yFmt: (v) => (v === 1 ? '1' : `1e${Math.round(Math.log10(v))}`), xTitle: 'seconds', xFmt: (v) => v });
+  if (lam > 0.05) {
+    const sd0 = hist.length ? hist[0][1] : 10 ** spreadExp / 3.5;
+    const tEnd = Math.min(tMax, Math.log(2 / sd0) / lam);
+    if (sd0 > 1e-13) svg.append(el('path', { d: linePath([[x(0), y(sd0)], [x(tEnd), y(sd0 * Math.exp(lam * tEnd))]]), stroke: cssVar('--text-faint'), 'stroke-width': 1.5, 'stroke-dasharray': '5 4', fill: 'none' }));
+  }
+  if (hist.length > 1) svg.append(el('path', { d: linePath(hist.map(([tt, v]) => [x(tt), y(v)])), stroke: cssVar('--series-1'), 'stroke-width': 2, fill: 'none' }));
+  box.append(svg);
+}
+onResize($('div'), (w) => { divW = w; drawDiv(); });
+
+const pb = $('play');
+pb.onclick = () => { playing = !playing; pb.textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('restart').onclick = restart;
+$('trails').onclick = (e) => { trails = !trails; e.target.textContent = 'Trails: ' + (trails ? 'on' : 'off'); tctx.clearRect(0, 0, trailCv.width, trailCv.height); };
+
+// Drag either bob of the first pendulum to choose the starting angles.
+let drag = null;
+cv.addEventListener('pointerdown', (e) => {
+  const g = geom(), r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const [x1, y1, x2, y2] = positions(states[Math.floor(states.length / 2)], P);
+  const d1 = Math.hypot(mx - (g.ox + x1 * g.scale), my - (g.oy + y1 * g.scale));
+  const d2 = Math.hypot(mx - (g.ox + x2 * g.scale), my - (g.oy + y2 * g.scale));
+  drag = d1 < d2 ? 1 : 2;
+  playing = false; pb.textContent = '▶ Play';
+  cv.setPointerCapture(e.pointerId);
+  $('hint').style.opacity = 0;
+  move(e);
+});
+function move(e) {
+  if (!drag) return;
+  const g = geom(), r = cv.getBoundingClientRect(), mx = e.clientX - r.left - g.ox, my = e.clientY - r.top - g.oy;
+  if (drag === 1) start.t1 = Math.atan2(mx, my);
+  else { const x1 = P.l1 * Math.sin(start.t1) * g.scale, y1 = P.l1 * Math.cos(start.t1) * g.scale; start.t2 = Math.atan2(mx - x1, my - y1); }
+  states = fan(N, start.t1, start.t2, 10 ** spreadExp);
+  t = 0; hist = [];
+  tctx.clearRect(0, 0, trailCv.width, trailCv.height);
+}
+cv.addEventListener('pointermove', move);
+cv.addEventListener('pointerup', () => { if (!drag) return; drag = null; restart(); playing = true; pb.textContent = '❚❚ Pause'; });
+
+window.addEventListener('themechange', () => { cols = colors(); drawDiv(); });
+restart();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

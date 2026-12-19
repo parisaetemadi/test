@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Groove — a sequencer built from maths</title>
+<meta name="description" content="Make a beat with Euclidean rhythms and a melody that can't go out of key. Every sound is synthesised live in your browser.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .seq { display:grid; grid-template-columns: 70px repeat(16, minmax(0,1fr)); gap: 4px; align-items:center; }
+  .seq .lab { font-size: 12px; color: var(--text-secondary); text-align: right; padding-right: 8px; font-family: var(--mono); }
+  .cell { aspect-ratio: 1; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--line-soft); cursor: pointer; padding: 0; transition: transform .08s, background .1s; }
+  .cell:nth-child(4n+2) { }
+  .cell.beat { background: var(--surface-3); }
+  .cell.on { border-color: transparent; }
+  .cell.now { transform: scale(1.12); box-shadow: 0 0 0 2px var(--text-primary); }
+  .gap { height: 10px; grid-column: 1 / -1; }
+  .rings { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+  .ring { background: var(--surface-2); border-radius: var(--radius-sm); padding: 10px; }
+  .ring svg { width: 100%; aspect-ratio: 1; display:block; }
+  .ring h3 { font-size: 13px; margin: 4px 0 6px; display:flex; justify-content:space-between; }
+  .ring h3 span { font-family: var(--mono); color: var(--text-faint); font-weight: 400; }
+  .mini { display:flex; flex-direction:column; gap:4px; margin-top:6px; }
+  .mini label { font-size: 11px; color: var(--text-faint); display:grid; grid-template-columns: 44px 1fr; align-items:center; gap: 6px; }
+  .mini input { width: 100%; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  @media (max-width: 700px) { .rings { grid-template-columns: repeat(2, minmax(0,1fr)); } .seq { grid-template-columns: 44px repeat(16, minmax(0,1fr)); gap: 2px; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Sound · rhythm &amp; harmony</div>
+    <h1>Groove</h1>
+    <p class="lede">A beat made of circles and a melody locked to a scale. Press play, tap squares, turn the rings. Every sound is synthesised live; nothing is a recording.</p>
+  </header>
+
+  <section class="panel">
+    <div class="btn-row" style="align-items:center; margin-bottom:14px">
+      <button class="btn primary" id="play">▶ Play</button>
+      <div class="chips" id="presets"></div>
+      <span style="flex:1"></span>
+      <button class="btn" id="clear">Clear melody</button>
+      <button class="btn" id="rand">Surprise me</button>
+    </div>
+    <div class="seq" id="seq"></div>
+    <div class="cols-3 grid" style="margin-top:16px" id="knobs"></div>
+  </section>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px; margin-top:18px">
+    <section class="panel">
+      <header><h2>Euclidean rhythm rings</h2><span class="hint">k hits spread evenly over n steps</span></header>
+      <div class="rings" id="rings"></div>
+      <p class="note">Spread k beats as evenly as possible around a circle and you get rhythms people have played for centuries. E(3,8) is the Cuban <em>tresillo</em>, E(5,8) the <em>cinquillo</em>, E(4,16) four-on-the-floor. Toussaint, <em>The Euclidean Algorithm Generates Traditional Musical Rhythms</em>, 2005.</p>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Why it never sounds wrong</h2></header>
+        <div class="eq">f = 440 Hz · 2^((n − 69) / 12)</div>
+        <p class="note">Each melody row is a note of the chosen scale, not a raw pitch. Pentatonic scales leave out the two notes most likely to clash, so any pattern you tap sounds in key. Each semitone multiplies frequency by ¹²√2 ≈ 1.0595.</p>
+      </div>
+      <div class="panel">
+        <header><h2>The synth</h2></header>
+        <p class="note" style="margin-top:0"><strong>Kick</strong>: a sine wave sliding from 150 Hz to 45 Hz. <strong>Snare</strong>: filtered noise plus a short tone. <strong>Hat</strong>: high-passed noise, 40 ms. <strong>Clap</strong>: three quick noise bursts. <strong>Lead</strong>: a sawtooth through a resonant low-pass filter, built with the Web Audio API.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - Pattern state: 4 euclidean drum rows + an 8-row × 16-step melody grid in the chosen scale.
+// - Scheduling: a 25 ms look-ahead timer queues notes on the AudioContext clock (Chris Wilson's "A Tale of Two Clocks" pattern),
+//   while requestAnimationFrame only moves the playhead.
+// - Drum colours: categorical series 1–4 in fixed order; melody uses series-5.
+import { mountChrome, slider, segmented, cssVar } from '../../assets/lab.mjs';
+import { el, h } from '../../assets/viz.mjs';
+import { freq, SCALES, scaleNotes, noteName, euclid, swingTime, PRESETS } from './groove.mjs';
+
+mountChrome('Groove');
+const $ = (id) => document.getElementById(id);
+const DRUMS = ['kick', 'snare', 'hat', 'clap'];
+const ROWS = 8;
+
+let bpm = 110, swing = 0.12, scaleName = 'Minor pentatonic', root = 57, cutoff = 1800;
+let drums = { kick: [4, 16, 0], snare: [2, 16, 4], hat: [8, 16, 2], clap: [0, 16, 0] };
+let melody = new Set();
+let playing = false, step = 0;
+
+const seq = $('seq');
+function buildGrid() {
+  seq.textContent = '';
+  const notes = scaleNotes(root, SCALES[scaleName], ROWS);
+  for (let r = ROWS - 1; r >= 0; r--) {
+    seq.append(h('div', { class: 'lab', text: noteName(notes[r]) }));
+    for (let s = 0; s < 16; s++) {
+      const k = s + ',' + r;
+      const b = h('button', { class: 'cell' + (s % 4 === 0 ? ' beat' : '') + (melody.has(k) ? ' on' : ''), 'aria-label': `${noteName(notes[r])} step ${s + 1}`, 'data-s': s });
+      if (melody.has(k)) b.style.background = 'var(--series-5)';
+      b.onclick = () => { melody.has(k) ? melody.delete(k) : melody.add(k); if (!playing) blip(notes[r]); buildGrid(); };
+      seq.append(b);
+    }
+  }
+  seq.append(h('div', { class: 'gap' }));
+  DRUMS.forEach((d, di) => {
+    seq.append(h('div', { class: 'lab', text: d }));
+    const pat = euclid(...drums[d]);
+    for (let s = 0; s < 16; s++) {
+      const on = pat[s % drums[d][1]] && s < 16;
+      const b = h('button', { class: 'cell' + (s % 4 === 0 ? ' beat' : '') + (on ? ' on' : ''), 'aria-label': `${d} step ${s + 1}`, 'data-s': s, disabled: '' });
+      if (on) b.style.background = `var(--series-${di + 1})`;
+      b.style.cursor = 'default';
+      seq.append(b);
+    }
+  });
+}
+
+function buildRings() {
+  const box = $('rings');
+  box.textContent = '';
+  DRUMS.forEach((d, di) => {
+    const [k, n, rot] = drums[d];
+    const pat = euclid(k, n, rot);
+    const svg = el('svg', { viewBox: '-60 -60 120 120', role: 'img', 'aria-label': `${d}: ${k} hits over ${n} steps` });
+    svg.append(el('circle', { r: 44, fill: 'none', stroke: cssVar('--line'), 'stroke-width': 1 }));
+    const hits = [];
+    pat.forEach((on, i) => {
+      const a = (i / n) * 2 * Math.PI - Math.PI / 2, x = Math.cos(a) * 44, y = Math.sin(a) * 44;
+      if (on) hits.push([x, y]);
+      svg.append(el('circle', { cx: x, cy: y, r: on ? 6 : 2.5, fill: on ? cssVar(`--series-${di + 1}`) : cssVar('--text-faint'), class: 'ring-dot', 'data-i': i }));
+    });
+    if (hits.length > 2) svg.append(el('polygon', { points: hits.map((p) => p.join(',')).join(' '), fill: cssVar(`--series-${di + 1}`), opacity: 0.15 }));
+    svg.append(el('line', { x1: 0, y1: 0, x2: 0, y2: -36, stroke: cssVar('--text-primary'), 'stroke-width': 1.5, class: 'hand', opacity: 0.6 }));
+    const mini = h('div', { class: 'mini' });
+    [['hits', 0, 0, n], ['steps', 1, 1, 16], ['rotate', 2, 0, n - 1]].forEach(([lab, idx, lo, hi]) => {
+      const inp = h('input', { type: 'range', min: lo, max: hi, step: 1, value: drums[d][idx], 'aria-label': `${d} ${lab}` });
+      inp.oninput = () => {
+        drums[d][idx] = +inp.value;
+        drums[d][0] = Math.min(drums[d][0], drums[d][1]);
+        drums[d][2] = Math.min(drums[d][2], drums[d][1] - 1);
+        buildGrid(); buildRings();
+      };
+      mini.append(h('label', {}, [lab, inp]));
+    });
+    box.append(h('div', { class: 'ring' }, [h('h3', {}, [d, h('span', { text: `E(${k},${n})` })]), svg, mini]));
+  });
+}
+
+// ---------- audio ----------
+let ac = null, master = null, noiseBuf = null;
+function audio() {
+  if (ac) return ac;
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  master = ac.createDynamicsCompressor();
+  const g = ac.createGain(); g.gain.value = 0.8;
+  master.connect(g).connect(ac.destination);
+  noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return ac;
+}
+function env(t, a, dcy, peak = 1) { const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dcy); return g; }
+function noise(t, dur, type, f, q = 1, peak = 0.6) {
+  const s = ac.createBufferSource(); s.buffer = noiseBuf;
+  const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+  const g = env(t, 0.001, dur, peak);
+  s.connect(fl).connect(g).connect(master); s.start(t); s.stop(t + dur + 0.05);
+}
+const SYN = {
+  kick(t) { const o = ac.createOscillator(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12); const g = env(t, 0.002, 0.35, 1); o.connect(g).connect(master); o.start(t); o.stop(t + 0.4); },
+  snare(t) { noise(t, 0.18, 'bandpass', 1800, 0.8, 0.5); const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.value = 190; const g = env(t, 0.001, 0.08, 0.35); o.connect(g).connect(master); o.start(t); o.stop(t + 0.1); },
+  hat(t) { noise(t, 0.04, 'highpass', 8000, 0.7, 0.25); },
+  clap(t) { for (const dt of [0, 0.012, 0.024]) noise(t + dt, 0.07, 'bandpass', 1300, 1.5, 0.45); },
+};
+function lead(t, midi, dur) {
+  const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq(midi);
+  const o2 = ac.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = freq(midi) * 1.006;
+  const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 6;
+  fl.frequency.setValueAtTime(cutoff * 2, t); fl.frequency.exponentialRampToValueAtTime(Math.max(200, cutoff * 0.4), t + dur);
+  const g = env(t, 0.005, dur, 0.18);
+  o.connect(fl); o2.connect(fl); fl.connect(g).connect(master);
+  o.start(t); o2.start(t); o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+}
+function blip(midi) { audio(); ac.resume(); lead(ac.currentTime + 0.01, midi, 0.25); }
+
+let nextTime = 0, barStart = 0, timer = 0;
+const queue = [];
+function schedule() {
+  const notes = scaleNotes(root, SCALES[scaleName], ROWS);
+  const stepLen = 60 / bpm / 4;
+  while (nextTime < ac.currentTime + 0.12) {
+    const s = step % 16;
+    const t = barStart + swingTime(s, bpm, swing);
+    DRUMS.forEach((d) => { const [k, n, r] = drums[d]; if (k && euclid(k, n, r)[s % n]) SYN[d](t); });
+    for (let r = 0; r < ROWS; r++) if (melody.has(s + ',' + r)) lead(t, notes[r], stepLen * 1.6);
+    queue.push([t, s]);
+    step++;
+    if (step % 16 === 0) barStart += 16 * stepLen;
+    nextTime = barStart + swingTime(step % 16, bpm, swing);
+  }
+}
+function start() {
+  audio(); ac.resume();
+  step = 0; barStart = ac.currentTime + 0.06; nextTime = barStart;
+  playing = true;
+  timer = setInterval(schedule, 25);
+  schedule();
+  $('play').textContent = '■ Stop';
+}
+function stop() { playing = false; clearInterval(timer); queue.length = 0; $('play').textContent = '▶ Play'; paintNow(-1); }
+$('play').onclick = () => (playing ? stop() : start());
+
+let shown = -1;
+function paintNow(s) {
+  if (s === shown) return;
+  shown = s;
+  seq.querySelectorAll('.cell.now').forEach((c) => c.classList.remove('now'));
+  if (s >= 0) seq.querySelectorAll(`.cell[data-s="${s}"]`).forEach((c) => c.classList.add('now'));
+  document.querySelectorAll('.ring').forEach((ring, di) => {
+    const n = drums[DRUMS[di]][1], hand = ring.querySelector('.hand');
+    if (hand) hand.setAttribute('transform', s >= 0 ? `rotate(${((s % n) / n) * 360})` : '');
+  });
+}
+(function ui() {
+  if (playing && ac) { while (queue.length && queue[0][0] <= ac.currentTime) paintNow(queue.shift()[1]); }
+  requestAnimationFrame(ui);
+})();
+
+// ---------- controls ----------
+const knobs = $('knobs');
+const k1 = h('div'), k2 = h('div'), k3 = h('div');
+knobs.append(k1, k2, k3);
+const bpmS = slider(k1, { label: 'Tempo', min: 60, max: 170, step: 1, value: bpm, fmt: (v) => v + ' BPM', onInput: (v) => { bpm = v; } });
+slider(k1, { label: 'Swing', min: 0, max: 0.45, step: 0.01, value: swing, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { swing = v; } });
+slider(k2, { label: 'Filter brightness', min: 300, max: 5000, step: 50, value: cutoff, fmt: (v) => Math.round(v) + ' Hz', onInput: (v) => { cutoff = v; } });
+slider(k2, { label: 'Key (root note)', min: 48, max: 64, step: 1, value: root, fmt: noteName, onInput: (v) => { root = v; buildGrid(); } });
+const scaleSel = h('select', { 'aria-label': 'Scale' }, Object.keys(SCALES).map((s) => h('option', { value: s, text: s })));
+scaleSel.value = scaleName;
+scaleSel.onchange = () => { scaleName = scaleSel.value; buildGrid(); };
+k3.append(h('div', { class: 'ctrl' }, [h('label', {}, [h('span', { text: 'Scale' })]), scaleSel]));
+
+function loadPreset(name) {
+  const p = PRESETS[name];
+  bpm = p.bpm; bpmS.set(bpm);
+  drums = JSON.parse(JSON.stringify(p.drums));
+  melody = new Set(p.melody.map(([s, r]) => s + ',' + r));
+  buildGrid(); buildRings();
+}
+const pres = $('presets');
+Object.keys(PRESETS).forEach((n) => pres.append(h('button', { class: 'chip', text: n, onclick: () => loadPreset(n) })));
+$('clear').onclick = () => { melody.clear(); buildGrid(); };
+$('rand').onclick = () => {
+  melody.clear();
+  let r = Math.floor(Math.random() * 4);
+  for (let s = 0; s < 16; s++) if (Math.random() < 0.45) { r = Math.max(0, Math.min(ROWS - 1, r + Math.floor(Math.random() * 5) - 2)); melody.add(s + ',' + r); }
+  const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  drums = { kick: [rnd(2, 5), 16, 0], snare: [rnd(1, 3), 16, rnd(2, 6)], hat: [rnd(5, 12), 16, rnd(0, 3)], clap: [rnd(0, 3), rnd(8, 16), rnd(0, 5)] };
+  buildGrid(); buildRings();
+};
+window.addEventListener('themechange', buildRings);
+loadPreset('Four on the floor');
+</script>
+</body>
+</html>

@@ -3,9 +3,44 @@
 // - slug: folder under apps/ ; title: card heading ; blurb: one-sentence description.
 // - group: filter chip on the hub ; tags: small labels ; art: thumbnail drawer key in index.html.
 
-export const GROUPS = ['All', 'Health & epi', 'Brain', 'Biotech', 'Finance', 'Math & art', 'Language'];
+export const GROUPS = ['All', 'Physics & nature', 'Math & art', 'Sound', 'Algorithms', 'Health & epi', 'Brain', 'Biotech', 'Finance', 'Language'];
 
 export const LABS = [
+  {
+    slug: 'fluid', title: 'Ink', group: 'Physics & nature', art: 'fluid',
+    blurb: 'Stir water with your finger and drop ink. A real Navier–Stokes fluid solver (Stam’s stable fluids) runs live, swirls and all.',
+    tags: ['fluid dynamics', 'Navier–Stokes', 'interactive'],
+  },
+  {
+    slug: 'fractal', title: 'Infinite Zoom', group: 'Math & art', art: 'fractal',
+    blurb: 'Fly into the Mandelbrot set on your GPU. Click any point to follow its orbit and see the Julia set it belongs to.',
+    tags: ['Mandelbrot', 'Julia sets', 'WebGL'],
+  },
+  {
+    slug: 'chaos', title: 'Chaos', group: 'Physics & nature', art: 'chaos',
+    blurb: 'A hundred double pendulums released a billionth of a radian apart. Watch identical starts become total disagreement, and measure how fast.',
+    tags: ['double pendulum', 'Lyapunov', 'butterfly effect'],
+  },
+  {
+    slug: 'flock', title: 'Flock', group: 'Physics & nature', art: 'flock',
+    blurb: 'Hundreds of birds, three local rules, no leader. Tune separation, alignment and cohesion, then chase them as a hawk.',
+    tags: ['boids', 'emergence', 'collective motion'],
+  },
+  {
+    slug: 'fourier', title: 'Epicycles', group: 'Math & art', art: 'fourier',
+    blurb: 'Draw any shape and watch a chain of spinning circles redraw it. The Fourier transform, made visible.',
+    tags: ['Fourier series', 'DFT', 'drawing'],
+  },
+  {
+    slug: 'groove', title: 'Groove', group: 'Sound', art: 'groove',
+    blurb: 'A beat machine built from maths: Euclidean rhythm rings, a melody locked to a scale, every sound synthesised live.',
+    tags: ['Web Audio', 'Euclidean rhythms', 'synth'],
+  },
+  {
+    slug: 'paths', title: 'Pathfinder', group: 'Algorithms', art: 'paths',
+    blurb: 'Breadth-first, Dijkstra, A* and greedy search race through the same maze. Paint walls and mud and see who wins and who’s right.',
+    tags: ['A*', 'Dijkstra', 'graph search'],
+  },
   {
     slug: 'epidemic', title: 'Epidemic Lab', group: 'Health & epi', art: 'epidemic',
     blurb: 'Watch an outbreak spread through 1,200 agents, then bend the curve with vaccination, distancing and isolation. A SEIR model runs alongside as a check.',
@@ -20,6 +55,11 @@ export const LABS = [
     slug: 'bayes', title: 'Test Accuracy', group: 'Health & epi', art: 'bayes',
     blurb: 'Why a 99%-accurate test can still be wrong most of the time. Move prevalence, sensitivity and specificity and see 1,000 people sort into true and false results.',
     tags: ['PPV / NPV', 'Bayes', 'screening'],
+  },
+  {
+    slug: 'causal', title: 'Causal Lab', group: 'Health & epi', art: 'causal',
+    blurb: 'A treatment that helps every group can look harmful overall. Build a confounder, watch the crude comparison lie, then adjust and recover the truth.',
+    tags: ['confounding', 'Simpson’s paradox', 'DAGs'],
   },
   {
     slug: 'survival', title: 'Survival Lab', group: 'Health & epi', art: 'survival',

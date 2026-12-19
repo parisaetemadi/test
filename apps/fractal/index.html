@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infinite Zoom — the Mandelbrot and Julia sets</title>
+<meta name="description" content="Fly into the Mandelbrot set on your GPU. Click any point to see its orbit and the Julia set it belongs to.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .stage { position: relative; }
+  #gl { width: 100%; aspect-ratio: 16 / 10; display: block; border-radius: var(--radius-sm); background: #000; cursor: grab; touch-action: none; }
+  #gl.drag { cursor: grabbing; }
+  #orbit { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .hud { position:absolute; left:12px; bottom:12px; font: 12px var(--mono); color:#eee; background: rgba(0,0,0,.5); padding: 5px 10px; border-radius: 8px; pointer-events:none; }
+  #julia { width: 100%; aspect-ratio: 1; display:block; border-radius: var(--radius-sm); background:#000; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math &amp; art · complex dynamics</div>
+    <h1>Infinite Zoom</h1>
+    <p class="lede">One rule, z → z² + c, makes a border with endless detail. Scroll to dive in, drag to move, click any point to follow its orbit and see its Julia set.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 320px">
+    <section class="panel">
+      <div class="stage">
+        <canvas id="gl" aria-label="Mandelbrot set; scroll to zoom, drag to pan, click to pick a point"></canvas>
+        <svg id="orbit" aria-hidden="true"></svg>
+        <div class="hud" id="hud"></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px; align-items:center">
+        <div class="chips" id="marks"></div>
+        <span style="flex:1"></span>
+        <button class="btn" id="save">Save PNG</button>
+      </div>
+      <div class="cols-2 grid" style="margin-top:12px">
+        <div id="c-iter"></div>
+        <div id="pal"></div>
+      </div>
+    </section>
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Julia set at your point</h2></header>
+        <canvas id="julia" aria-label="Julia set for the selected point"></canvas>
+        <div id="info" class="note" style="margin-top:10px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The rule</h2></header>
+        <div class="eq">z₀ = 0
+zₙ₊₁ = zₙ² + c
+c is in the set if
+|zₙ| stays ≤ 2 forever</div>
+        <p class="note">Colour counts how fast a point escapes, smoothed with n + 1 − log₂(log|z|) so the bands don't step. Black points never escape. Each c also has its own Julia set (start z at the pixel, keep c fixed). It is connected exactly when c is inside the Mandelbrot set. Rendered on your GPU in 32-bit floats, so detail runs out at about 100,000× zoom.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// - WebGL fragment shader iterates every pixel; uniforms carry view, max iterations, palette stops.
+// - Clicking picks c: the SVG overlay draws its orbit (from fractal.mjs) and a second canvas renders its Julia set.
+import { mountChrome, slider, segmented } from '../../assets/lab.mjs';
+import { el, h } from '../../assets/viz.mjs';
+import { orbit, period, escape, BOOKMARKS, PALETTES } from './fractal.mjs';
+
+mountChrome('Infinite Zoom');
+const $ = (id) => document.getElementById(id);
+
+const FRAG = `
+precision highp float;
+uniform vec2 res; uniform vec2 center; uniform float scale; uniform int maxIter;
+uniform vec3 pal[8]; uniform int palN; uniform float palShift;
+uniform int julia; uniform vec2 jc;
+vec3 sampleP(float t) {
+  float u = fract(t) * float(palN);
+  int i = int(floor(u)); float f = fract(u);
+  vec3 a = pal[0], b = pal[0];
+  for (int k = 0; k < 8; k++) { if (k == i) a = pal[k]; if (k == i + 1) b = pal[k]; }
+  if (i + 1 >= palN) b = pal[0];
+  return mix(a, b, f);
+}
+void main() {
+  vec2 p = (gl_FragCoord.xy - 0.5 * res) / res.y;
+  vec2 c = center + p * scale;
+  vec2 z = vec2(0.0);
+  if (julia == 1) { z = c; c = jc; }
+  float n = 0.0; bool esc = false;
+  for (int i = 0; i < 4000; i++) {
+    if (i >= maxIter) break;
+    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+    if (dot(z, z) > 256.0) { n = float(i) + 1.0 - log2(log(length(z))); esc = true; break; }
+  }
+  gl_FragColor = esc ? vec4(sampleP(sqrt(n) * 0.18 + palShift), 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+}`;
+const VERT = 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }';
+
+function makeGL(canvas) {
+  const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true });
+  if (!gl) return null;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = (n) => gl.getUniformLocation(prog, n);
+  return { gl, U };
+}
+
+const main = makeGL($('gl')), jul = makeGL($('julia'));
+if (!main) $('hud').textContent = 'WebGL is not available in this browser.';
+
+let view = { x: -0.6, y: 0, zoom: 1 }, maxIter = 300, palName = 'Ocean', shift = 0, pick = { x: -0.122, y: 0.745 };
+
+function draw(G, canvas, opts) {
+  if (!G) return;
+  const { gl, U } = G, dpr = Math.min(2, devicePixelRatio || 1);
+  const w = Math.round(canvas.clientWidth * dpr), hh = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
+  gl.viewport(0, 0, w, hh);
+  gl.uniform2f(U('res'), w, hh);
+  gl.uniform2f(U('center'), opts.x, opts.y);
+  gl.uniform1f(U('scale'), opts.scale);
+  gl.uniform1i(U('maxIter'), opts.iter);
+  const stops = PALETTES[palName];
+  const flat = new Float32Array(24); stops.forEach((s, i) => flat.set(s, i * 3));
+  gl.uniform3fv(U('pal'), flat); gl.uniform1i(U('palN'), stops.length);
+  gl.uniform1f(U('palShift'), shift);
+  gl.uniform1i(U('julia'), opts.julia ? 1 : 0);
+  gl.uniform2f(U('jc'), pick.x, pick.y);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+const scaleOf = () => 2.6 / view.zoom;
+function render() {
+  draw(main, $('gl'), { x: view.x, y: view.y, scale: scaleOf(), iter: maxIter });
+  $('hud').textContent = `zoom ${view.zoom < 1000 ? view.zoom.toFixed(1) : view.zoom.toExponential(1)}×   c = ${view.x.toFixed(6)} ${view.y >= 0 ? '+' : '−'} ${Math.abs(view.y).toFixed(6)}i`;
+  drawOrbit();
+}
+function renderJulia() {
+  draw(jul, $('julia'), { x: 0, y: 0, scale: 3.2, iter: 300, julia: true });
+  const p = period(pick.x, pick.y);
+  const e = escape(pick.x, pick.y, 1000);
+  $('info').innerHTML = `c = ${pick.x.toFixed(4)} ${pick.y >= 0 ? '+' : '−'} ${Math.abs(pick.y).toFixed(4)}i<br>` +
+    (Number.isFinite(e) ? `Outside the set: escapes after ~${Math.round(e)} steps, so its Julia set is <strong>dust</strong>.` : p ? `Inside the set: settles into a <strong>cycle of ${p}</strong>, so its Julia set is <strong>connected</strong>.` : 'Inside the set (on or near the border).');
+}
+
+const toWorld = (mx, my) => { const r = $('gl').getBoundingClientRect(); const s = scaleOf(); return [view.x + ((mx - r.left - r.width / 2) / r.height) * s, view.y - ((my - r.top - r.height / 2) / r.height) * s]; };
+const toScreen = (x, y) => { const r = $('gl').getBoundingClientRect(); const s = scaleOf(); return [r.width / 2 + ((x - view.x) / s) * r.height, r.height / 2 - ((y - view.y) / s) * r.height]; };
+
+function drawOrbit() {
+  const svg = $('orbit'), r = $('gl').getBoundingClientRect();
+  svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+  svg.textContent = '';
+  const pts = orbit(pick.x, pick.y, 80).map(([x, y]) => toScreen(x, y));
+  svg.append(el('polyline', { points: pts.map((p) => p.join(',')).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': 1.2, opacity: 0.7 }));
+  pts.forEach(([x, y], i) => svg.append(el('circle', { cx: x, cy: y, r: i ? 2.5 : 4, fill: i ? '#fff' : 'none', stroke: '#fff', opacity: 0.9 })));
+  const [px, py] = toScreen(pick.x, pick.y);
+  svg.append(el('circle', { cx: px, cy: py, r: 7, fill: 'none', stroke: 'var(--warning)', 'stroke-width': 2.5 }));
+}
+
+// Pan with drag, click (no movement) to pick, wheel / pinch to zoom toward the pointer.
+const cv = $('gl');
+let down = null;
+cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', (e) => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (Math.hypot(dx, dy) > 4) { down.moved = true; cv.classList.add('drag'); }
+  if (!down.moved) return;
+  const r = cv.getBoundingClientRect(), s = scaleOf();
+  view.x = down.vx - (dx / r.height) * s; view.y = down.vy + (dy / r.height) * s;
+  render();
+});
+cv.addEventListener('pointerup', (e) => {
+  if (down && !down.moved) { [pick.x, pick.y] = toWorld(e.clientX, e.clientY); renderJulia(); drawOrbit(); }
+  down = null; cv.classList.remove('drag');
+});
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const [wx, wy] = toWorld(e.clientX, e.clientY);
+  const f = Math.exp(-e.deltaY * 0.0015);
+  view.zoom = Math.min(2e5, Math.max(0.5, view.zoom * f));
+  const [nx, ny] = toWorld(e.clientX, e.clientY);
+  view.x += wx - nx; view.y += wy - ny;
+  render();
+}, { passive: false });
+
+let anim = null;
+function flyTo(b) {
+  cancelAnimationFrame(anim);
+  const from = { ...view }, t0 = performance.now(), dur = 1800;
+  const lz0 = Math.log(from.zoom), lz1 = Math.log(b.zoom);
+  const stepF = (now) => {
+    const u = Math.min(1, (now - t0) / dur), e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+    view.zoom = Math.exp(lz0 + (lz1 - lz0) * e);
+    view.x = from.x + (b.x - from.x) * e; view.y = from.y + (b.y - from.y) * e;
+    render();
+    if (u < 1) anim = requestAnimationFrame(stepF);
+  };
+  anim = requestAnimationFrame(stepF);
+}
+const marks = $('marks');
+BOOKMARKS.forEach((b) => marks.append(h('button', { class: 'chip', text: b.name, onclick: () => flyTo(b) })));
+
+slider($('c-iter'), { label: 'Detail (max iterations)', min: 50, max: 2000, step: 50, value: maxIter, onInput: (v) => { maxIter = v; render(); } });
+segmented($('pal'), Object.keys(PALETTES).map((k) => [k, k]), palName, (v) => { palName = v; render(); renderJulia(); });
+$('save').onclick = () => { const a = document.createElement('a'); a.download = 'mandelbrot.png'; a.href = cv.toDataURL('image/png'); a.click(); };
+new ResizeObserver(() => { render(); renderJulia(); }).observe(cv);
+render(); renderJulia();
+</script>
+</body>
+</html>

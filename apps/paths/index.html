@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pathfinder — four search algorithms race through a maze</title>
+<meta name="description" content="Breadth-first, Dijkstra, A* and greedy search race through the same maze. Paint walls and mud, move the goal, see who wins and who's right.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .race { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  .lane { background: var(--surface-2); border-radius: var(--radius-sm); padding: 10px; }
+  .lane canvas { width: 100%; display:block; border-radius: 6px; cursor: crosshair; touch-action: none; image-rendering: pixelated; }
+  .lane h3 { font-size: 14px; margin: 0 0 2px; display:flex; align-items:center; gap:8px; }
+  .lane h3 i { width: 10px; height: 10px; border-radius: 3px; display:inline-block; }
+  .lane p { font-size: 12px; color: var(--text-faint); margin: 0 0 8px; min-height: 2.6em; }
+  .lane .res { font-family: var(--mono); font-size: 12.5px; color: var(--text-secondary); margin-top: 6px; }
+  .lane .res b { color: var(--text-primary); font-weight: 500; }
+  .crown { color: var(--warning); }
+  @media (max-width: 700px) { .race { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Algorithms · graph search</div>
+    <h1>Pathfinder</h1>
+    <p class="lede">Your GPS and every game character solve the same problem: get from here to there cheaply. Four classic algorithms race through the same maze. Mud costs 5× more to cross.</p>
+  </header>
+
+  <section class="panel">
+    <div class="btn-row" style="margin-bottom:12px; align-items:center">
+      <button class="btn primary" id="go">▶ Race</button>
+      <button class="btn" id="newmaze">New maze</button>
+      <button class="btn" id="open">Open field</button>
+      <span style="flex:1"></span>
+      <span class="hint">Paint on any lane:</span>
+      <div id="tool"></div>
+    </div>
+    <div class="race" id="race"></div>
+    <div id="speed" style="margin-top:14px; max-width: 360px"></div>
+  </section>
+
+  <div class="cols-2 grid" style="margin-top:18px">
+    <div class="panel">
+      <header><h2>Work done vs. answer quality</h2><span class="hint">this maze</span></header>
+      <div id="score"></div>
+      <div class="legend" id="leg"></div>
+      <p class="note">Left: squares each algorithm had to examine (less is faster). Right: cost of the route it found (less is better). The best algorithm sits low on both, and that is usually A*.</p>
+    </div>
+    <div class="panel">
+      <header><h2>Why A* wins</h2></header>
+      <div class="eq">Dijkstra:  next = argmin g(n)
+A*:        next = argmin g(n) + h(n)
+Greedy:    next = argmin h(n)
+
+g = cost so far,  h = |Δx| + |Δy| to goal</div>
+      <p class="note">h never overestimates the real remaining cost (it ignores walls and mud), so A* is guaranteed to find the cheapest route, like Dijkstra, while skipping squares that point away from the goal. Greedy trusts h alone and gets fooled by dead ends. A* comes from Hart, Nilsson &amp; Raphael (1968); Dijkstra published his algorithm in 1959.</p>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+// - One shared grid; four generators from paths.mjs advance in lock-step (same expansions per frame) so the race is fair.
+// - Algorithm colours are categorical series 1–4 in fixed order; walls use text ink, mud the warning hue at low alpha.
+import { mountChrome, slider, segmented, cssVar } from '../../assets/lab.mjs';
+import { el, h, newChart, drawAxes, scaleLinear, onResize } from '../../assets/viz.mjs';
+import { search, run, maze, addMud, MODES } from './paths.mjs';
+
+mountChrome('Pathfinder');
+const $ = (id) => document.getElementById(id);
+const W = 61, H = 41;
+let grid = addMud(maze(W, H, 3), W, H);
+let start = 1 + W, goal = (W - 2) + (H - 2) * W;
+let tool = 'wall', perFrame = 6;
+const col = (i) => cssVar('--series-' + (i + 1));
+
+segmented($('tool'), [['wall', 'Wall'], ['mud', 'Mud'], ['erase', 'Erase'], ['goal', 'Goal']], tool, (v) => { tool = v; });
+slider($('speed'), { label: 'Race speed', min: 1, max: 40, step: 1, value: perFrame, fmt: (v) => v + ' squares / frame', onInput: (v) => { perFrame = v; } });
+
+const lanes = MODES.map((m, i) => {
+  const cv = h('canvas', { width: W * 8, height: H * 8, 'aria-label': m.name + ' search' });
+  const res = h('div', { class: 'res', text: '—' });
+  const lane = h('div', { class: 'lane' }, [h('h3', {}, [h('i', { style: `background:var(--series-${i + 1})` }), m.name]), h('p', { text: m.note }), cv, res]);
+  $('race').append(lane);
+  return { m, cv, ctx: cv.getContext('2d'), res, gen: null, state: null, seen: new Uint8Array(W * H), path: [] };
+});
+
+function drawLane(L, i) {
+  const c = L.ctx, s = 8;
+  c.fillStyle = cssVar('--surface-0'); c.fillRect(0, 0, W * s, H * s);
+  const wall = cssVar('--text-faint'), mud = cssVar('--warning'), seen = col(i);
+  for (let k = 0; k < W * H; k++) {
+    const x = (k % W) * s, y = ((k / W) | 0) * s;
+    if (grid[k] === 1) { c.fillStyle = wall; c.globalAlpha = 0.55; c.fillRect(x, y, s, s); }
+    else {
+      if (grid[k] === 2) { c.fillStyle = mud; c.globalAlpha = 0.28; c.fillRect(x, y, s, s); }
+      if (L.seen[k]) { c.fillStyle = seen; c.globalAlpha = 0.33; c.fillRect(x + 1, y + 1, s - 2, s - 2); }
+    }
+  }
+  c.globalAlpha = 1;
+  if (L.path.length) {
+    c.strokeStyle = cssVar('--text-primary'); c.lineWidth = 3; c.lineJoin = 'round'; c.lineCap = 'round';
+    c.beginPath();
+    L.path.forEach((k, j) => { const x = (k % W) * s + s / 2, y = ((k / W) | 0) * s + s / 2; j ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  }
+  for (const [k, fill] of [[start, cssVar('--good')], [goal, cssVar('--critical')]]) {
+    c.fillStyle = fill; c.beginPath(); c.arc((k % W) * s + s / 2, ((k / W) | 0) * s + s / 2, s * 0.75, 0, 7); c.fill();
+  }
+}
+const drawAll = () => lanes.forEach(drawLane);
+
+let racing = false;
+function reset() {
+  racing = false;
+  $('go').textContent = '▶ Race';
+  lanes.forEach((L) => { L.gen = null; L.seen.fill(0); L.path = []; L.res.textContent = '—'; });
+  drawAll();
+  score();
+}
+function race() {
+  reset();
+  lanes.forEach((L) => { L.gen = search(grid, W, H, start, goal, L.m.id); });
+  racing = true;
+  $('go').textContent = '■ Stop';
+}
+function tick() {
+  if (racing) {
+    let alive = false;
+    lanes.forEach((L, i) => {
+      if (!L.gen) return;
+      for (let k = 0; k < perFrame; k++) {
+        const r = L.gen.next().value;
+        if (!r) { L.gen = null; break; }
+        if (r.done) {
+          L.gen = null; L.path = r.path;
+          L.res.innerHTML = r.path.length ? `examined <b>${r.visited}</b> · route cost <b>${r.cost}</b>` : `examined <b>${r.visited}</b> · <b>no route</b>`;
+          break;
+        }
+        L.seen[r.last] = 1;
+      }
+      if (L.gen) alive = true;
+      drawLane(L, i);
+    });
+    if (!alive) { racing = false; $('go').textContent = '▶ Race'; score(); }
+  }
+  requestAnimationFrame(tick);
+}
+
+let scoreW = 0;
+function score() {
+  if (!scoreW) return;
+  const box = $('score');
+  box.textContent = '';
+  const rs = MODES.map((m) => run(grid, W, H, start, goal, m.id));
+  const best = Math.min(...rs.filter((r) => r.path.length).map((r) => r.cost));
+  const half = (scoreW - 20) / 2;
+  const { svg } = newChart(scoreW, 190, { t: 0, r: 0, b: 0, l: 0 });
+  [['squares examined', (r) => r.visited], ['route cost', (r) => (r.path.length ? r.cost : 0)]].forEach(([title, f], p) => {
+    const x0 = p * (half + 20) + 8, plot = { x0: x0 + 8, x1: x0 + half - 4, y0: 24, y1: 160 };
+    const max = Math.max(...rs.map(f), 1);
+    const y = scaleLinear(0, max * 1.12, plot.y1, plot.y0);
+    svg.append(el('text', { x: x0 + half / 2, y: 14, 'text-anchor': 'middle', 'font-size': 12, fill: cssVar('--text-secondary') }, [title]));
+    const bw = (plot.x1 - plot.x0) / 4;
+    rs.forEach((r, i) => {
+      const v = f(r), bx = plot.x0 + i * bw + 4;
+      svg.append(el('rect', { x: bx, y: y(v), width: bw - 8, height: plot.y1 - y(v), rx: 4, fill: col(i) }));
+      svg.append(el('text', { x: bx + (bw - 8) / 2, y: y(v) - 5, 'text-anchor': 'middle', 'font-size': 11.5, fill: cssVar('--text-primary') }, [String(v) + (p === 1 && v === best ? ' ★' : '')]));
+    });
+    svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: plot.y1, y2: plot.y1, stroke: cssVar('--line') }));
+  });
+  box.append(svg);
+}
+onResize($('score'), (w) => { scoreW = w; score(); });
+$('leg').replaceChildren(...MODES.map((m, i) => h('span', {}, [h('i', { style: `background:var(--series-${i + 1})` }), m.name])), h('span', { text: '★ cheapest route' }));
+
+// Painting on any lane edits the shared grid.
+let painting = false;
+for (const L of lanes) {
+  const at = (e) => { const r = L.cv.getBoundingClientRect(); const x = Math.floor(((e.clientX - r.left) / r.width) * W), y = Math.floor(((e.clientY - r.top) / r.height) * H); return x >= 0 && y >= 0 && x < W && y < H ? x + y * W : -1; };
+  const paint = (e) => {
+    const k = at(e);
+    if (k < 0 || k === start) return;
+    if (tool === 'goal') { if (grid[k] !== 1) goal = k; }
+    else if (k !== goal) grid[k] = tool === 'wall' ? 1 : tool === 'mud' ? 2 : 0;
+    reset();
+  };
+  L.cv.addEventListener('pointerdown', (e) => { painting = true; L.cv.setPointerCapture(e.pointerId); paint(e); });
+  L.cv.addEventListener('pointermove', (e) => { if (painting && tool !== 'goal') paint(e); });
+  L.cv.addEventListener('pointerup', () => { painting = false; });
+}
+
+$('go').onclick = () => (racing ? reset() : race());
+$('newmaze').onclick = () => { grid = addMud(maze(W, H, Math.floor(Math.random() * 1e6)), W, H, Math.floor(Math.random() * 1e6)); reset(); race(); };
+$('open').onclick = () => { grid = addMud(new Uint8Array(W * H), W, H, Math.floor(Math.random() * 1e6), 9); for (let k = 0; k < 120; k++) { const x = 5 + Math.floor(Math.random() * (W - 10)), y = 3 + Math.floor(Math.random() * (H - 6)); for (let d = 0; d < 6; d++) grid[x + (y + d) * W] = 1; } grid[start] = 0; grid[goal] = 0; reset(); race(); };
+window.addEventListener('themechange', () => { drawAll(); score(); });
+drawAll();
+race();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
