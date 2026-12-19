@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbreak Files — three real outbreaks, read like an epidemiologist</title>
+<meta name="description" content="Real data from three historical outbreaks: measles in an 1861 village, flu in a 1978 boarding school, Ebola in Kikwit 1995. Replay them, trace who infected whom, fit an SIR model and estimate R over time.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .cases { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin: 8px 0 18px; }
+  .case { text-align:left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-1); color: var(--text-secondary); cursor: pointer; font: inherit; }
+  .case b { display:block; color: var(--text-primary); font-size: 15px; margin: 2px 0; }
+  .case small { font-size: 12px; }
+  .case[aria-pressed="true"] { border-color: var(--text-primary); background: var(--surface-2); }
+  .two { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px; margin-top: 18px; }
+  .three { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 18px; margin-top: 18px; }
+  .wide { display:grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1fr); gap: 18px; }
+  @media (max-width: 900px) { .two, .three, .wide, .cases { grid-template-columns: minmax(0,1fr); } }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .big { font-size: 26px; font-weight: 650; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  #map { width:100%; display:block; }
+  #heat { width:100%; aspect-ratio: 1 / 0.8; display:block; border-radius: 6px; cursor: crosshair; touch-action: none; }
+  table.cmp { width:100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  table.cmp td, table.cmp th { padding: 6px 4px; border-bottom: 1px solid var(--line-soft); text-align:right; }
+  table.cmp td:first-child, table.cmp th:first-child { text-align:left; color: var(--text-secondary); }
+  table.cmp th { color: var(--text-faint); font-weight: 600; font-size: 12px; }
+  .hidden { display:none; }
+  .lbl { font-size: 11px; fill: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · field epidemiology</div>
+    <h1>Outbreak Files</h1>
+    <p class="lede">Three real outbreaks, with the data the investigators collected. Replay a measles epidemic house by house, fit a model to a school flu, and watch Ebola's reproduction number fall below 1. The same tools public-health teams use today.</p>
+  </header>
+
+  <div class="cases" id="cases">
+    <button class="case" data-k="hag"><small>1861 · Hagelloch, Germany</small><b>Measles in a village</b><small>188 children, who infected whom, every house on the map</small></button>
+    <button class="case" data-k="flu"><small>1978 · Boarding school, England</small><b>Flu in a dormitory</b><small>763 boys, 14 days. Fit an SIR model and find R₀</small></button>
+    <button class="case" data-k="ebo"><small>1995 · Kikwit, DR Congo</small><b>Ebola, day by day</b><small>292 cases. Estimate R over time, see control work</small></button>
+  </div>
+
+  <!-- ===================== HAGELLOCH ===================== -->
+  <section id="hag">
+    <div class="wide">
+      <section class="panel">
+        <header><h2>The village, day by day</h2></header>
+        <svg id="map" role="img" aria-label="Map of Hagelloch houses with children coloured by illness state"></svg>
+        <div class="legend" id="mapLegend" style="margin-top:6px"></div>
+      </section>
+      <aside class="panel">
+        <header><h2 id="hagDate">—</h2></header>
+        <div class="bar"><button class="btn primary" id="hagPlay">▶ Play</button><span class="hint" id="hagDay"></span></div>
+        <div id="hagSlider"></div>
+        <div id="hagStats"></div>
+        <p class="note">Each dot is a child, placed at their home. A dot lights up from the first symptoms (fever, cough) until four days after the rash, roughly when measles spreads. Lines join a child to the one Pfeilsticker judged had infected them.</p>
+      </aside>
+    </div>
+    <section class="panel" style="margin-top:18px">
+      <header><h2>Epidemic curve: new cases per day, by school class</h2></header>
+      <div id="hagCurve"></div>
+      <div class="legend" id="hagCurveLegend"></div>
+      <p class="note" id="hagCurveNote"></p>
+    </section>
+    <div class="three">
+      <section class="panel"><header><h2>Serial interval</h2></header><div id="hagSI"></div><p class="note" id="hagSINote"></p></section>
+      <section class="panel"><header><h2>How many each child infected</h2></header><div id="hagOff"></div><p class="note" id="hagOffNote"></p></section>
+      <section class="panel"><header><h2>Where infections happened</h2></header><div id="hagSet"></div><p class="note">Judged from the infector: a sibling at home, a classmate, or someone else in the village. School spread almost as much as home did.</p></section>
+    </div>
+    <section class="panel" style="margin-top:18px">
+      <header><h2>Transmission tree</h2></header>
+      <div id="hagTree"></div>
+      <p class="note">Each dot is a child, placed by the day they fell ill; a line runs from the child who infected them. Most children infected nobody; a few infected many.</p>
+    </section>
+  </section>
+
+  <!-- ===================== FLU ===================== -->
+  <section id="flu" class="hidden">
+    <div class="two" style="margin-top:0">
+      <section class="panel">
+        <header><h2>Boys in bed, and the model</h2></header>
+        <div id="fluChart"></div>
+        <div class="legend" id="fluLegend"></div>
+        <div id="fluCtl" style="margin-top:10px"></div>
+        <div class="bar" style="margin-top:6px"><button class="btn primary" id="fluFit">Fit for me</button><button class="btn" id="fluBoot">How sure are we? (200 refits)</button></div>
+      </section>
+      <section class="panel">
+        <header><h2>The error landscape</h2></header>
+        <canvas id="heat" aria-label="Map of model error over infection and recovery rates"></canvas>
+        <p class="note">Every point is one pair of rates; darker blue = the model is closer to the data (sum of squared errors, log scale). Click anywhere to try that pair. "Fit for me" runs the Nelder–Mead search: watch the triangle roll downhill.</p>
+      </section>
+    </div>
+    <div class="two">
+      <section class="panel">
+        <header><h2>Readout</h2></header>
+        <div id="fluStats"></div>
+        <p class="note" id="fluBootNote">R₀ = β/γ: how many boys one sick boy infects at the start, when everyone can still catch it.</p>
+      </section>
+      <section class="panel">
+        <header><h2>Two ways to get R₀, two answers</h2></header>
+        <table class="cmp" id="fluCmp"></table>
+        <p class="note">The curve says R₀ ≈ 4, and an SIR model with R₀ ≈ 4 infects almost everyone. Yet only 512 of 763 boys fell ill. Both can't be right: some boys were probably immune, some infections were mild and never "in bed", and the model treats a school as perfectly mixed. Disagreement like this is a clue, not a failure.</p>
+      </section>
+    </div>
+  </section>
+
+  <!-- ===================== EBOLA ===================== -->
+  <section id="ebo" class="hidden">
+    <section class="panel">
+      <header><h2>New Ebola cases per day, Kikwit 1995</h2></header>
+      <div id="eboCurve"></div>
+      <div class="legend" id="eboLegend"></div>
+    </section>
+    <div class="wide" style="margin-top:18px">
+      <section class="panel">
+        <header><h2>Reproduction number over time, Rₜ</h2></header>
+        <div id="eboRt"></div>
+        <div class="legend" id="eboRtLegend"></div>
+        <p class="note" id="eboNote"></p>
+      </section>
+      <aside class="panel">
+        <header><h2>Assumptions</h2></header>
+        <div id="eboCtl"></div>
+        <div id="eboSI"></div>
+        <p class="note">The serial interval is the gap between one person's symptoms and the next. Defaults: mean 15.3, SD 9.3 days, measured across the 2014 West Africa epidemic (WHO Ebola Response Team). Change them and see how much the answer depends on them.</p>
+      </aside>
+    </div>
+    <div class="two">
+      <section class="panel">
+        <header><h2>Can we trust the method?</h2></header>
+        <div id="eboTest"></div>
+        <div class="legend" id="eboTestLegend"></div>
+        <div class="bar" style="margin-top:6px"><button class="btn" id="eboSim">New simulated outbreak</button></div>
+        <p class="note">A made-up outbreak where we know the true R (it drops when "control" starts). Same method, same settings: if the shaded band covers the true line, the method works. Simulated data, not Kikwit.</p>
+      </section>
+      <section class="panel">
+        <header><h2>Readout</h2></header>
+        <div id="eboStats"></div>
+      </section>
+    </div>
+  </section>
+
+  <div class="two">
+    <section class="panel">
+      <header><h2>The methods</h2></header>
+      <div class="eq">SIR:   S' = −βSI/N,  I' = βSI/N − γI,  R₀ = β/γ
+Final size:   z = 1 − e^(−R₀z)   ⇔   R₀ = −ln(1−z)/z
+Renewal:  E[Iₜ] = Rₜ Λₜ,   Λₜ = Σₛ Iₜ₋ₛ wₛ
+Cori:  Rₜ | data ~ Gamma(a + ΣI,  1/(1/b + ΣΛ))   over τ days
+Offspring ~ NegBin(mean R, dispersion k)</div>
+      <p class="note">SIR fitted by least squares (Nelder–Mead on log β, log γ, log I₀); interval by parametric bootstrap with Poisson noise. Rₜ by the method of Cori et al. (2013) with a Gamma(1, 5) prior, estimates starting after 12 cases. Dispersion k by maximum likelihood; k below 1 means a few people cause most spread.</p>
+    </section>
+    <section class="panel">
+      <header><h2>Sources</h2></header>
+      <ul class="note" style="padding-left:18px; margin:0; line-height:1.7">
+        <li>Data: the <a href="https://github.com/reconverse/outbreaks">outbreaks</a> R package (MIT licence)</li>
+        <li>Hagelloch: Pfeilsticker (1863), <a href="https://archive.org/details/beitrgezurpatho00pfeigoog">thesis on archive.org</a>; Oesterle (1992); Neal &amp; Roberts, <a href="https://doi.org/10.1093/biostatistics/5.2.249">Biostatistics 2004</a></li>
+        <li>School flu: Anonymous, <a href="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1603269/">BMJ 1978;1:578</a>; De Vries et al., A Course in Mathematical Biology (SIAM, 2006)</li>
+        <li>Kikwit: Khan et al., <a href="https://doi.org/10.1086/514306">J Infect Dis 1999;179:S76</a>; first control measures 4 May 1995 per Legrand et al., <a href="https://doi.org/10.1017/S0950268806007217">Epidemiol Infect 2007</a>; R₀ ≈ 1.83 by Chowell et al., J Theor Biol 2004</li>
+        <li>Serial interval: WHO Ebola Response Team, <a href="https://doi.org/10.1056/NEJMoa1411100">NEJM 2014;371:1481</a></li>
+        <li>Rₜ: Cori et al., <a href="https://doi.org/10.1093/aje/kwt133">Am J Epidemiol 2013</a>; superspreading: Lloyd-Smith et al., <a href="https://doi.org/10.1038/nature04153">Nature 2005</a></li>
+      </ul>
+    </section>
+  </div>
+</main>
+<script type="module">
+// - Three case views share chart helpers; each draws from DATA (real) or from outbreak.mjs (fits, simulations).
+// - Hagelloch: SVG map redrawn per day; play advances one day every 220 ms.
+// - Flu: sliders and the error heatmap edit the same (β, γ, I0); heatmap is computed once per I0.
+// - Ebola: Cori estimates recomputed on every assumption change (~5 ms).
+import { mountChrome, slider, stats, cssVar } from '../../assets/lab.mjs';
+import { h, el, newChart, drawAxes, scaleLinear, linePath, areaPath, tooltip, hoverIndex, onResize } from '../../assets/viz.mjs';
+import { DATA } from './data.mjs';
+import * as M from './outbreak.mjs';
+mountChrome('Outbreak Files');
+const $ = (id) => document.getElementById(id);
+const tip = tooltip();
+const dateOf = (start, d) => { const t = new Date(start + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + d); return t; };
+const fmtD = (t, y = false) => t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(y ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+const S = (i) => `var(--series-${i})`;
+const widthOf = (id) => $(id).clientWidth || 600;
+
+// ---------- case switcher ----------
+let current = 'hag';
+const drawers = {};
+function show(k) {
+  current = k;
+  for (const b of $('cases').children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
+  for (const id of ['hag', 'flu', 'ebo']) $(id).classList.toggle('hidden', id !== k);
+  drawers[k]();
+  history.replaceState(null, '', '#' + k);
+}
+for (const b of $('cases').children) b.onclick = () => show(b.dataset.k);
+
+// =============== HAGELLOCH ===============
+const cases = M.records(DATA.hagelloch), byId = new Map(cases.map((c) => [c.id, c]));
+const H0 = DATA.hagelloch.start, HDAYS = 92, CLASS = ['Preschool', '1st class', '2nd class'];
+let hDay = 30, hTimer = null;
+const hStats = stats($('hagStats'), [{ key: 'ill', label: 'Infectious now' }, { key: 'tot', label: 'Fallen ill (of 188)' }, { key: 'dead', label: 'Died so far' }]);
+const hSl = slider($('hagSlider'), { label: 'Day of the outbreak', min: 0, max: HDAYS, step: 1, value: hDay, fmt: (v) => 'day ' + v, onInput: (v) => { hDay = v; hagDayDraw(); } });
+$('hagPlay').onclick = () => {
+  if (hTimer) { clearInterval(hTimer); hTimer = null; $('hagPlay').textContent = '▶ Play'; return; }
+  if (hDay >= HDAYS) hDay = 0;
+  $('hagPlay').textContent = '❚❚ Pause';
+  hTimer = setInterval(() => { hDay++; hSl.set(hDay); hagDayDraw(); if (hDay >= HDAYS) $('hagPlay').click(); }, 220);
+};
+const state = (c, d) => (c.prodrome > d ? 0 : c.death != null && c.death <= d ? 3 : d <= c.rash + 4 ? 1 : 2);
+const STATE_COL = () => [cssVar('--text-faint'), cssVar('--series-2'), cssVar('--series-1'), cssVar('--text-primary')];
+// children placed in a small ring around their house
+const houses = new Map();
+for (const c of cases) { const k = c.x + ',' + c.y; if (!houses.has(k)) houses.set(k, []); houses.get(k).push(c); }
+const pos = new Map();
+for (const [k, kids] of houses) { const [x, y] = k.split(',').map(Number); kids.forEach((c, i) => { const a = (i / kids.length) * Math.PI * 2 - Math.PI / 2, r = kids.length === 1 ? 0 : 4 + kids.length * 0.7; pos.set(c.id, [x + r * Math.cos(a), y + r * Math.sin(a)]); }); }
+function hagDayDraw() {
+  const d = hDay, svg = $('map'), W = 300, Hh = 250, col = STATE_COL();
+  svg.setAttribute('viewBox', `-5 -5 ${W} ${Hh}`);
+  svg.replaceChildren();
+  for (const [k] of houses) { const [x, y] = k.split(',').map(Number); svg.append(el('rect', { x: x - 6, y: y - 6, width: 12, height: 12, rx: 2, fill: 'var(--surface-2)', stroke: 'var(--line)', 'stroke-width': 0.5 })); }
+  for (const c of cases) {
+    const age = d - c.prodrome, f = c.infector != null && byId.get(c.infector);
+    if (!f || age < 0 || age > 8) continue;
+    const [x0, y0] = pos.get(f.id), [x1, y1] = pos.get(c.id), mx = (x0 + x1) / 2 - (y1 - y0) * 0.2, my = (y0 + y1) / 2 + (x1 - x0) * 0.2;
+    svg.append(el('path', { d: `M${x0} ${y0} Q${mx} ${my} ${x1} ${y1}`, fill: 'none', stroke: col[1], 'stroke-width': 0.8, opacity: 0.85 * (1 - age / 9) }));
+  }
+  let ill = 0, tot = 0, dead = 0;
+  for (const c of cases) {
+    const s = state(c, d), [x, y] = pos.get(c.id);
+    if (s > 0) tot++; if (s === 1) ill++; if (s === 3) dead++;
+    const node = s === 3 ? el('path', { d: `M${x - 2} ${y - 2}L${x + 2} ${y + 2}M${x + 2} ${y - 2}L${x - 2} ${y + 2}`, stroke: col[3], 'stroke-width': 1.1 })
+      : el('circle', { cx: x, cy: y, r: s === 1 ? 2.6 : 2, fill: s === 0 ? 'none' : col[s], stroke: s === 0 ? col[0] : 'var(--surface-1)', 'stroke-width': s === 0 ? 0.6 : 0.4 });
+    node.addEventListener('pointerenter', (ev) => tip.show(ev.clientX, ev.clientY, `Child ${c.id}, age ${c.age}`, [
+      { label: 'School', value: CLASS[c.class] }, { label: 'First symptoms', value: fmtD(dateOf(H0, c.prodrome), true) }, { label: 'Rash', value: fmtD(dateOf(H0, c.rash)) },
+      { label: 'Infected by', value: c.infector != null ? 'child ' + c.infector : 'unknown' }, { label: 'Outcome', value: c.death != null ? 'died ' + fmtD(dateOf(H0, c.death)) : 'recovered' }]));
+    node.addEventListener('pointerleave', () => tip.hide());
+    svg.append(node);
+  }
+  hStats.set('ill', String(ill)); hStats.set('tot', String(tot)); hStats.set('dead', String(dead));
+  $('hagDate').textContent = fmtD(dateOf(H0, d), true);
+  $('hagDay').textContent = `Day ${d} of ${HDAYS}`;
+  hagCurveMarker();
+}
+$('mapLegend').replaceChildren(...[['Not yet ill', '--text-faint', true], ['Infectious', '--series-2'], ['Recovered', '--series-1'], ['Died', '--text-primary']].map(([n, v, hollow]) => h('span', {}, [h('i', { style: hollow ? `border:1px solid var(${v}); background:none` : `background:var(${v})` }), n])));
+
+let curveMark = null, curveX = null;
+function hagCurve() {
+  const w = widthOf('hagCurve'), { svg, plot } = newChart(w, 220, { t: 10, r: 12, b: 32, l: 36 });
+  const daily = M.dailyBy(cases, 'prodrome', (c) => c.class, 3, HDAYS + 1), mx = Math.max(...daily.map((r) => r[0] + r[1] + r[2]));
+  const x = scaleLinear(-0.5, HDAYS + 0.5, plot.x0, plot.x1), y = scaleLinear(0, Math.ceil(mx / 5) * 5, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0, 14, 28, 42, 56, 70, 84], xFmt: (v) => fmtD(dateOf(H0, v)), yFmt: (v) => v, yTitle: 'Cases' });
+  const bw = Math.max(1, x(1) - x(0) - 2);
+  daily.forEach((r, d) => { let base = 0; r.forEach((n, g) => { if (!n) return; svg.append(el('rect', { x: x(d) - bw / 2, y: y(base + n), width: bw, height: Math.max(0, y(base) - y(base + n) - (base ? 2 : 0)), fill: S(g + 1), rx: 1 })); base += n; }); });
+  curveMark = el('line', { x1: 0, x2: 0, y1: plot.y0, y2: plot.y1, stroke: 'var(--text-primary)', 'stroke-dasharray': '3 3', opacity: 0.7 }); curveX = x;
+  svg.append(curveMark);
+  hoverIndex(svg, plot, scaleLinear(0, HDAYS, x(0), x(HDAYS)), HDAYS + 1, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY, fmtD(dateOf(H0, i), true), CLASS.map((n, g) => ({ label: n, value: String(daily[i][g]), color: cssVar(`--series-${g + 1}`) })));
+  });
+  $('hagCurve').replaceChildren(svg); hagCurveMarker();
+  const peak = daily.map((r, d) => [r[1], d]).sort((a, b) => b[0] - a[0])[0];
+  $('hagCurveNote').textContent = `Look at the 1st class: ${peak[0]} of its 30 children fell ill on ${fmtD(dateOf(H0, peak[1]))} alone, most likely infected together at school about one serial interval (ten days) earlier. Preschool children, at home, were infected more slowly.`;
+}
+function hagCurveMarker() { if (curveMark) { const px = curveX(hDay); curveMark.setAttribute('x1', px); curveMark.setAttribute('x2', px); } }
+$('hagCurveLegend').replaceChildren(...CLASS.map((n, i) => h('span', {}, [h('i', { style: `background:${S(i + 1)}` }), n])));
+
+function hagSI() {
+  const si = M.serialIntervals(cases).map((s) => s.si), { mean, sd } = M.meanSd(si), k = (mean / sd) ** 2, th = sd * sd / mean;
+  const w = widthOf('hagSI'), { svg, plot } = newChart(w, 190, { t: 10, r: 10, b: 32, l: 34 });
+  const cnt = Array(21).fill(0); si.forEach((v) => { if (v >= 0 && v <= 20) cnt[v]++; });
+  const x = scaleLinear(-0.5, 20.5, plot.x0, plot.x1), y = scaleLinear(0, Math.max(...cnt) * 1.1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0, 5, 10, 15, 20], xTitle: 'Days between symptoms', yFmt: (v) => v });
+  cnt.forEach((n, d) => n && svg.append(el('rect', { x: x(d) - (x(1) - x(0)) / 2 + 1, y: y(n), width: x(1) - x(0) - 2, height: y(0) - y(n), fill: S(1), rx: 1 })));
+  const pts = []; for (let d = 0.5; d <= 20; d += 0.25) pts.push([x(d), y(si.length * (M.gammaCDF(d + 0.5, k, th) - M.gammaCDF(d - 0.5, k, th)))]);
+  svg.append(el('path', { d: linePath(pts), fill: 'none', stroke: S(2), 'stroke-width': 2 }));
+  $('hagSI').replaceChildren(svg);
+  $('hagSINote').textContent = `${si.length} infector–infected pairs. Mean ${mean.toFixed(1)} days, SD ${sd.toFixed(1)}; orange line: gamma distribution with that mean and SD. This is the clock of measles: about ten days from one child's first fever to the next.`;
+}
+function hagOff() {
+  const off = [...M.offspring(cases).values()], m = off.reduce((a, b) => a + b, 0) / off.length, k = M.negBinK(off), maxN = Math.max(...off);
+  const cnt = Array(maxN + 1).fill(0); off.forEach((v) => cnt[v]++);
+  const w = widthOf('hagOff'), { svg, plot } = newChart(w, 190, { t: 10, r: 10, b: 32, l: 34 }), top = Math.min(12, maxN);
+  const x = scaleLinear(-0.5, top + 1.5, plot.x0, plot.x1), y = scaleLinear(0, Math.max(...cnt) * 1.1, plot.y1, plot.y0), bw = x(1) - x(0) - 2;
+  drawAxes(svg, plot, x, y, { xTicks: [0, 2, 4, 6, 8, 10, 12].filter((v) => v <= top), xTitle: 'Children infected', yFmt: (v) => v });
+  for (let n = 0; n <= top; n++) cnt[n] && svg.append(el('rect', { x: x(n) - bw / 2, y: y(cnt[n]), width: bw, height: y(0) - y(cnt[n]), fill: S(1), rx: 1 }));
+  const big = cnt.slice(top + 1).reduce((a, b) => a + b, 0);
+  if (big) { svg.append(el('rect', { x: x(top + 1) - bw / 2, y: y(big), width: bw, height: y(0) - y(big), fill: S(5), rx: 1 })); svg.append(el('text', { class: 'lbl', x: x(top + 1), y: y(big) - 4, 'text-anchor': 'middle' }, maxN + '')); }
+  const nb = (n) => Math.exp(M.lgamma(n + k) - M.lgamma(k) - M.lgamma(n + 1) + k * Math.log(k / (k + m)) + n * Math.log(m / (k + m))) * off.length;
+  svg.append(el('path', { d: linePath(Array.from({ length: top + 1 }, (_, n) => [x(n), y(nb(n))])), fill: 'none', stroke: S(2), 'stroke-width': 2 }));
+  for (let n = 0; n <= top; n++) svg.append(el('circle', { cx: x(n), cy: y(nb(n)), r: 3, fill: S(2) }));
+  $('hagOff').replaceChildren(svg);
+  const sorted = off.slice().sort((a, b) => b - a), share = sorted.slice(0, Math.ceil(off.length * 0.2)).reduce((a, b) => a + b, 0) / off.reduce((a, b) => a + b, 0);
+  const top1 = [...M.offspring(cases)].sort((a, b) => b[1] - a[1])[0];
+  $('hagOffNote').textContent = `On average each child infected ${m.toFixed(2)} others, but ${Math.round(100 * cnt[0] / off.length)}% infected nobody and child ${top1[0]} infected ${top1[1]} (pink bar). Dispersion k = ${k.toFixed(2)}: the top 20% of spreaders caused ${Math.round(share * 100)}% of cases. Orange: negative binomial fit.`;
+}
+function hagSet() {
+  const s = M.settings(cases), tot = 188, parts = [['Home (same family)', s.household, 1], ['School (same class)', s.school, 2], ['Elsewhere in the village', s.other, 3], ['Source unknown', s.unknown, 8]];
+  $('hagSet').replaceChildren(...parts.map(([n, v, i]) => h('div', { style: 'margin:8px 0' }, [
+    h('div', { style: 'display:flex; justify-content:space-between; font-size:13px; color:var(--text-secondary)' }, [h('span', { text: n }), h('b', { text: `${v} (${Math.round((100 * v) / tot)}%)`, style: 'color:var(--text-primary)' })]),
+    h('div', { style: 'height:10px; background:var(--surface-0); border-radius:4px; margin-top:4px' }, [h('div', { style: `height:100%; width:${(100 * v) / tot}%; background:${i === 8 ? 'var(--text-faint)' : S(i)}; border-radius:4px` })]),
+  ])));
+}
+function hagTree() {
+  const w = widthOf('hagTree'), { svg, plot } = newChart(w, 360, { t: 10, r: 14, b: 32, l: 14 });
+  const ord = [], kids = new Map();
+  for (const c of cases) { const f = c.infector != null && byId.has(c.infector) ? c.infector : 0; if (!kids.has(f)) kids.set(f, []); kids.get(f).push(c); }
+  const visit = (id, depth = 0) => { for (const c of (kids.get(id) || []).sort((a, b) => a.prodrome - b.prodrome)) { ord.push(c); if (depth < 50) visit(c.id, depth + 1); } };
+  visit(0);
+  const row = new Map(ord.map((c, i) => [c.id, i]));
+  const x = scaleLinear(0, HDAYS, plot.x0, plot.x1), y = scaleLinear(0, ord.length - 1, plot.y0, plot.y1);
+  drawAxes(svg, plot, x, scaleLinear(0, 1, plot.y1, plot.y0), { xTicks: [0, 14, 28, 42, 56, 70, 84], xFmt: (v) => fmtD(dateOf(H0, v)), yTicks: [] });
+  for (const c of ord) { const f = byId.get(c.infector); if (!f) continue; svg.append(el('path', { d: `M${x(f.prodrome)} ${y(row.get(f.id))} H${x(f.prodrome) + 3} V${y(row.get(c.id))} H${x(c.prodrome)}`, fill: 'none', stroke: 'var(--line)', 'stroke-width': 0.8 })); }
+  const off = M.offspring(cases);
+  for (const c of ord) {
+    const n = off.get(c.id), dot = el('circle', { cx: x(c.prodrome), cy: y(row.get(c.id)), r: n >= 10 ? 5 : n >= 3 ? 3.5 : 2.4, fill: S(c.class + 1), stroke: 'var(--surface-1)', 'stroke-width': 1 });
+    dot.addEventListener('pointerenter', (ev) => tip.show(ev.clientX, ev.clientY, `Child ${c.id}`, [{ label: 'School', value: CLASS[c.class] }, { label: 'Fell ill', value: fmtD(dateOf(H0, c.prodrome)) }, { label: 'Infected', value: n + ' children' }]));
+    dot.addEventListener('pointerleave', () => tip.hide());
+    svg.append(dot);
+    if (n >= 10) svg.append(el('text', { class: 'lbl', x: x(c.prodrome) + 8, y: y(row.get(c.id)) + 4 }, `child ${c.id}: infected ${n}`));
+  }
+  $('hagTree').replaceChildren(svg);
+}
+drawers.hag = () => { hagDayDraw(); hagCurve(); hagSI(); hagOff(); hagSet(); hagTree(); };
+
+// =============== FLU ===============
+const flu = DATA.flu, N = flu.N, FD = flu.inBed.length - 1;
+let fit = M.fitSIR(flu.inBed, N), beta = 1.2, gamma = 0.6, I0 = fit.I0, boot = null, heatImg = null, anim = null;
+const fStats = stats($('fluStats'), [{ key: 'r0', label: 'R₀ = β/γ' }, { key: 'inf', label: 'Days sick (1/γ)' }, { key: 'err', label: 'Model error (SSE)' }, { key: 'best', label: 'Best possible SSE' }]);
+const bSl = slider($('fluCtl'), { label: 'Infection rate β (per day)', min: 0.5, max: 3, step: 0.01, value: beta, fmt: (v) => v.toFixed(2), onInput: (v) => { beta = v; fluDraw(); } });
+const gSl = slider($('fluCtl'), { label: 'Recovery rate γ (per day)', min: 0.15, max: 0.9, step: 0.005, value: gamma, fmt: (v) => v.toFixed(3), onInput: (v) => { gamma = v; fluDraw(); } });
+const BR = [0.5, 3], GR = [0.15, 0.9];
+function heat() {
+  const c = $('heat'), Wc = 240, Hc = 192; c.width = Wc; c.height = Hc;
+  const g = c.getContext('2d'), img = g.createImageData(Wc, Hc), vals = new Float32Array(Wc * Hc);
+  const lo = Math.log(fit.sse);
+  for (let j = 0; j < Hc; j++) for (let i = 0; i < Wc; i++) {
+    const b = BR[0] + (BR[1] - BR[0]) * (i + 0.5) / Wc, gm = GR[1] - (GR[1] - GR[0]) * (j + 0.5) / Hc;
+    vals[j * Wc + i] = Math.log(M.sse(M.sir(b, gm, N, I0, FD, 6), flu.inBed));
+  }
+  const hi = Math.max(...vals), c0 = hex(cssVar('--surface-0')), c1 = hex(cssVar('--seq-500')), c2 = hex(cssVar('--seq-700'));
+  for (let p = 0; p < vals.length; p++) {
+    const t = 1 - Math.min(1, (vals[p] - lo) / (hi - lo)) ** 0.7, a = t < 0.6 ? t / 0.6 : 1, from = t < 0.6 ? c0 : c1, to = t < 0.6 ? c1 : c2, u = t < 0.6 ? a : (t - 0.6) / 0.4;
+    for (let k = 0; k < 3; k++) img.data[p * 4 + k] = from[k] + (to[k] - from[k]) * u;
+    img.data[p * 4 + 3] = 255;
+  }
+  heatImg = img;
+}
+function hex(s) { s = s.trim(); if (s.startsWith('#')) { const n = parseInt(s.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; } const m = s.match(/\d+/g) || [0, 0, 0]; return m.slice(0, 3).map(Number); }
+function heatDraw(simplex) {
+  const c = $('heat'), g = c.getContext('2d'), Wc = c.width, Hc = c.height;
+  if (!heatImg) heat();
+  g.putImageData(heatImg, 0, 0);
+  const px = (b) => ((b - BR[0]) / (BR[1] - BR[0])) * Wc, py = (gm) => ((GR[1] - gm) / (GR[1] - GR[0])) * Hc;
+  g.strokeStyle = cssVar('--text-faint'); g.lineWidth = 0.6; g.setLineDash([2, 3]);
+  g.fillStyle = cssVar('--text-secondary'); g.font = '9px system-ui';
+  for (const r of [2, 3, 4, 6]) {
+    g.beginPath(); g.moveTo(px(BR[0]), py(BR[0] / r)); g.lineTo(px(BR[1]), py(BR[1] / r)); g.stroke();
+    const top = BR[1] / r > GR[1], lx = top ? px(r * GR[1]) + 3 : Wc - 30, ly = top ? 10 : py(BR[1] / r) - 3;
+    g.fillText('R₀=' + r, Math.min(Wc - 30, lx), ly);
+  }
+  g.setLineDash([]);
+  if (simplex) { g.beginPath(); simplex.forEach(([b, gm], i) => (i ? g.lineTo(px(b), py(gm)) : g.moveTo(px(b), py(gm)))); g.closePath(); g.strokeStyle = cssVar('--series-2'); g.lineWidth = 1.5; g.stroke(); }
+  g.beginPath(); g.arc(px(beta), py(gamma), 4, 0, Math.PI * 2); g.fillStyle = cssVar('--series-2'); g.fill(); g.strokeStyle = cssVar('--surface-0'); g.lineWidth = 1.5; g.stroke();
+  g.fillStyle = cssVar('--text-secondary'); g.font = '10px system-ui'; g.fillText('β →', Wc - 22, Hc - 4); g.fillText('γ ↑', 3, 11);
+}
+$('heat').addEventListener('pointerdown', (ev) => {
+  const r = $('heat').getBoundingClientRect(), set = (e) => { beta = BR[0] + (BR[1] - BR[0]) * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); gamma = GR[1] - (GR[1] - GR[0]) * Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)); bSl.set(beta); gSl.set(gamma); fluDraw(); };
+  set(ev); const mv = (e) => set(e), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+});
+$('fluFit').onclick = () => {
+  if (anim) return;
+  const start = [beta, gamma, I0], r = M.fitSIR(flu.inBed, N, start);
+  let i = 0;
+  anim = setInterval(() => {
+    const s = r.path[Math.min(i, r.path.length - 1)];
+    [beta, gamma] = s[0]; bSl.set(beta); gSl.set(gamma); fluDraw(s.map((p) => [p[0], p[1]]));
+    i += Math.max(1, Math.round(r.path.length / 70));
+    if (i >= r.path.length) { clearInterval(anim); anim = null; beta = r.beta; gamma = r.gamma; bSl.set(beta); gSl.set(gamma); fluDraw(); }
+  }, 40);
+};
+$('fluBoot').onclick = () => {
+  $('fluBootNote').textContent = 'Refitting 200 noisy copies of the outbreak…';
+  setTimeout(() => { boot = M.bootstrapR0(fit, N, 200); fluDraw(); }, 30);
+};
+function fluDraw(simplex) {
+  const curve = M.sir(beta, gamma, N, I0, FD), err = M.sse(curve, flu.inBed);
+  const w = widthOf('fluChart'), { svg, plot } = newChart(w, 240, { t: 10, r: 12, b: 32, l: 40 });
+  const x = scaleLinear(0, FD, plot.x0, plot.x1), y = scaleLinear(0, 350, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0, 2, 4, 6, 8, 10, 12], xFmt: (v) => fmtD(dateOf(flu.start, v)), yFmt: (v) => v, yTitle: 'Boys' });
+  // tenth-of-a-day points: the same SIR with rates divided by 10 and 10× the steps
+  svg.append(el('path', { d: linePath(M.sir(beta / 10, gamma / 10, N, I0, FD * 10, 4).map((v, i) => [x(i / 10), y(v)])), fill: 'none', stroke: S(1), 'stroke-width': 2 }));
+  flu.inBed.forEach((v, i) => svg.append(el('circle', { cx: x(i), cy: y(v), r: 4.5, fill: S(2), stroke: 'var(--surface-1)', 'stroke-width': 2 })));
+  hoverIndex(svg, plot, x, FD + 1, (i, ev) => { if (i == null) return tip.hide(); tip.show(ev.clientX, ev.clientY, fmtD(dateOf(flu.start, i), true), [{ label: 'In bed (data)', value: String(flu.inBed[i]), color: cssVar('--series-2') }, { label: 'Model', value: curve[i].toFixed(0), color: cssVar('--series-1') }]); });
+  $('fluChart').replaceChildren(svg);
+  fStats.set('r0', (beta / gamma).toFixed(2)); fStats.set('inf', (1 / gamma).toFixed(1)); fStats.set('err', Math.round(err).toLocaleString()); fStats.set('best', Math.round(fit.sse).toLocaleString());
+  heatDraw(simplex);
+  if (boot) $('fluBootNote').textContent = `Best fit R₀ = ${fit.R0.toFixed(2)}, 95% bootstrap interval ${M.quantile(boot, 0.025).toFixed(2)}–${M.quantile(boot, 0.975).toFixed(2)} (200 refits to Poisson-noised copies of the fitted curve; real data are noisier, so the true uncertainty is wider).`;
+  const z = 512 / N;
+  $('fluCmp').replaceChildren(
+    h('tr', {}, [h('th', { text: 'Method' }), h('th', { text: 'R₀' }), h('th', { text: 'Share who fall ill' })]),
+    h('tr', {}, [h('td', { text: 'SIR fitted to the in-bed curve' }), h('td', { text: fit.R0.toFixed(2) }), h('td', { text: `${(100 * M.finalSize(fit.R0)).toFixed(0)}% predicted` })]),
+    h('tr', {}, [h('td', { text: 'Final size: 512 of 763 ill' }), h('td', { text: M.r0FromFinalSize(z).toFixed(2) }), h('td', { text: `${(100 * z).toFixed(0)}% observed` })]),
+    h('tr', {}, [h('td', { text: 'Your sliders' }), h('td', { text: (beta / gamma).toFixed(2) }), h('td', { text: `${(100 * M.finalSize(beta / gamma)).toFixed(0)}% predicted` })]),
+  );
+}
+$('fluLegend').replaceChildren(h('span', {}, [h('i', { style: `background:${S(2)}; border-radius:50%` }), 'Boys in bed (data)']), h('span', {}, [h('i', { style: `background:${S(1)}; height:3px` }), 'SIR model: infectious']));
+drawers.flu = () => { heatImg = null; fluDraw(); };
+
+// =============== EBOLA ===============
+const eb = DATA.kikwit, ED = eb.onset.length, INTERV = Math.round((Date.UTC(1995, 4, 4) - Date.UTC(1995, 0, 6)) / 864e5), DAILY = eb.reporting.indexOf(true, 1);
+let siMean = 15.3, siSd = 9.3, tau = 7, simSeed = 1;
+const eStats = stats($('eboStats'), [{ key: 'cases', label: 'Cases' }, { key: 'cfr', label: 'Died' }, { key: 'peak', label: 'Highest Rₜ' }, { key: 'below', label: 'First sure Rₜ < 1' }]);
+slider($('eboCtl'), { label: 'Serial interval: mean', min: 5, max: 25, step: 0.1, value: siMean, fmt: (v) => v.toFixed(1) + ' days', onInput: (v) => { siMean = v; eboDraw(); } });
+slider($('eboCtl'), { label: 'Serial interval: SD', min: 2, max: 15, step: 0.1, value: siSd, fmt: (v) => v.toFixed(1) + ' days', onInput: (v) => { siSd = v; eboDraw(); } });
+slider($('eboCtl'), { label: 'Smoothing window τ', min: 3, max: 28, step: 1, value: tau, fmt: (v) => v + ' days', onInput: (v) => { tau = v; eboDraw(); } });
+$('eboSim').onclick = () => { simSeed++; eboTest(); };
+const eX = (w, plot) => scaleLinear(-0.5, ED - 0.5, plot.x0, plot.x1);
+const monthTicks = [0, 26, 54, 85, 115, 146, 176];
+function interventionLine(svg, x, plot, label) {
+  svg.append(el('line', { x1: x(INTERV), x2: x(INTERV), y1: plot.y0, y2: plot.y1, stroke: 'var(--text-primary)', 'stroke-dasharray': '4 3', opacity: 0.7 }));
+  if (label) svg.append(el('text', { class: 'lbl', x: x(INTERV) + 5, y: plot.y0 + 10 }, 'Control measures begin, 4 May'));
+}
+function eboCurve() {
+  const w = widthOf('eboCurve'), { svg, plot } = newChart(w, 200, { t: 10, r: 12, b: 32, l: 34 }), mx = Math.max(...eb.onset);
+  const x = eX(w, plot), y = scaleLinear(0, mx + 1, plot.y1, plot.y0), bw = Math.max(1, x(1) - x(0) - 1);
+  drawAxes(svg, plot, x, y, { xTicks: monthTicks, xFmt: (v) => fmtD(dateOf(eb.start, v)), yFmt: (v) => v, yTitle: 'Cases' });
+  if (DAILY > 0) svg.append(el('rect', { x: plot.x0, y: plot.y0, width: x(DAILY) - plot.x0, height: plot.y1 - plot.y0, fill: 'var(--text-faint)', opacity: 0.08 }));
+  eb.onset.forEach((n, d) => n && svg.append(el('rect', { x: x(d) - bw / 2, y: y(n), width: bw, height: y(0) - y(n), fill: d < DAILY ? 'var(--text-faint)' : S(1) })));
+  interventionLine(svg, x, plot, true);
+  hoverIndex(svg, plot, scaleLinear(0, ED - 1, x(0), x(ED - 1)), ED, (i, ev) => { if (i == null) return tip.hide(); tip.show(ev.clientX, ev.clientY, fmtD(dateOf(eb.start, i), true), [{ label: 'New cases', value: String(eb.onset[i]) }, { label: 'Deaths', value: String(eb.death[i]) }]); });
+  $('eboCurve').replaceChildren(svg);
+}
+$('eboLegend').replaceChildren(h('span', {}, [h('i', { style: 'background:var(--text-faint)' }), 'Before 1 March: found later by tracing back']), h('span', {}, [h('i', { style: `background:${S(1)}` }), 'Reported daily']));
+function rtChart(target, est, xmax, opts = {}) {
+  const w = widthOf(target), { svg, plot } = newChart(w, opts.h || 240, { t: 10, r: 12, b: 32, l: 34 });
+  const x = scaleLinear(-0.5, xmax - 0.5, plot.x0, plot.x1), top = Math.min(6, Math.max(3, ...est.map((e) => e.hi)));
+  const y = scaleLinear(0, Math.ceil(top), plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: opts.ticks, xFmt: opts.xFmt, yFmt: (v) => v, yTitle: 'Rₜ' });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(1), y2: y(1), stroke: 'var(--text-secondary)', 'stroke-width': 1 }));
+  const clip = (v) => Math.min(Math.ceil(top), v);
+  svg.append(el('path', { d: linePath([...est.map((e) => [x(e.t), y(clip(e.hi))]), ...est.slice().reverse().map((e) => [x(e.t), y(e.lo)])]) + 'Z', fill: S(1), opacity: 0.22 }));
+  svg.append(el('path', { d: linePath(est.map((e) => [x(e.t), y(clip(e.med))])), fill: 'none', stroke: S(1), 'stroke-width': 2 }));
+  if (opts.truth) svg.append(el('path', { d: linePath(opts.truth.map((v, t) => [x(t), y(v)])), fill: 'none', stroke: S(2), 'stroke-width': 2, 'stroke-dasharray': '5 3' }));
+  if (opts.after) opts.after(svg, x, plot);
+  if (est.length) hoverIndex(svg, plot, scaleLinear(est[0].t, est[est.length - 1].t, x(est[0].t), x(est[est.length - 1].t)), est.length, (i, ev) => {
+    if (i == null) return tip.hide(); const e = est[i];
+    tip.show(ev.clientX, ev.clientY, opts.title ? opts.title(e.t) : 'Day ' + e.t, [{ label: 'Rₜ (median)', value: e.med.toFixed(2), color: cssVar('--series-1') }, { label: '95% interval', value: `${e.lo.toFixed(2)}–${e.hi.toFixed(2)}` }, ...(opts.truth ? [{ label: 'True R', value: opts.truth[e.t].toFixed(2), color: cssVar('--series-2') }] : [])]);
+  });
+  $(target).replaceChildren(svg);
+}
+function eboDraw() {
+  const w = M.discreteSI(siMean, siSd), { est } = M.cori(eb.onset, w, tau), span = (t) => `${fmtD(dateOf(eb.start, t - tau + 1))}–${fmtD(dateOf(eb.start, t))}`;
+  rtChart('eboRt', est, ED, { ticks: monthTicks, xFmt: (v) => fmtD(dateOf(eb.start, v)), title: (t) => 'Window ' + span(t), after: (svg, x, plot) => interventionLine(svg, x, plot, false) });
+  const peak = est.reduce((a, e) => (e.med > a.med && e.t > DAILY ? e : a), { med: 0 }), afterPeak = est.filter((e) => e.t > peak.t), below = afterPeak.find((e) => e.hi < 1);
+  eStats.set('cases', String(eb.onset.reduce((a, b) => a + b, 0))); eStats.set('cfr', `${eb.death.reduce((a, b) => a + b, 0)} (${Math.round(100 * eb.death.reduce((a, b) => a + b, 0) / eb.onset.reduce((a, b) => a + b, 0))}%)`);
+  eStats.set('peak', peak.med ? peak.med.toFixed(1) : '—'); eStats.set('below', below ? fmtD(dateOf(eb.start, below.t)) : 'never');
+  $('eboNote').textContent = `Blue line: median Rₜ for the ${tau} days ending that day; band: 95% credible interval. Above 1 the outbreak grows, below 1 it shrinks. Rₜ was well above 1 through April and fell below 1 within weeks of the control measures in early May (dashed line). Chowell et al. (2004) estimated R₀ ≈ 1.83 for this outbreak with a different model; estimates in the literature range more widely.`;
+  const sv = newChart(widthOf('eboSI'), 120, { t: 8, r: 8, b: 26, l: 30 }), xs = scaleLinear(0.5, 45.5, sv.plot.x0, sv.plot.x1), ys = scaleLinear(0, Math.max(...w) * 1.1, sv.plot.y1, sv.plot.y0);
+  drawAxes(sv.svg, sv.plot, xs, ys, { xTicks: [1, 10, 20, 30, 40], yTicks: [], xTitle: 'Serial interval (days)' });
+  w.forEach((v, s) => s >= 1 && s <= 45 && sv.svg.append(el('rect', { x: xs(s) - (xs(1) - xs(0)) / 2 + 0.5, y: ys(v), width: Math.max(0.5, xs(1) - xs(0) - 1), height: ys(0) - ys(v), fill: S(1) })));
+  $('eboSI').replaceChildren(sv.svg);
+  eboTest();
+}
+function eboTest() {
+  const w = M.discreteSI(siMean, siSd), days = 150, Rf = (t) => (t < 70 ? 2.2 : t < 85 ? 2.2 - (1.7 * (t - 70)) / 15 : 0.5);
+  const I = M.renewal(Rf, w, days, simSeed, 3), { est } = M.cori(I, w, tau);
+  rtChart('eboTest', est, days, { h: 200, ticks: [0, 30, 60, 90, 120], xFmt: (v) => 'day ' + v, truth: Array.from({ length: days }, (_, t) => Rf(t)) });
+  const cover = est.filter((e) => Rf(e.t) >= e.lo && Rf(e.t) <= e.hi).length;
+  $('eboTestLegend').replaceChildren(h('span', {}, [h('i', { style: `background:${S(2)}; height:3px` }), 'True R (known, simulated)']), h('span', {}, [h('i', { style: `background:${S(1)}; height:3px` }), `Estimate: band covers truth on ${Math.round((100 * cover) / Math.max(1, est.length))}% of days`]));
+}
+$('eboRtLegend').replaceChildren(h('span', {}, [h('i', { style: `background:${S(1)}; height:3px` }), 'Rₜ median']), h('span', {}, [h('i', { style: `background:${S(1)}; opacity:.3` }), '95% credible interval']), h('span', {}, [h('i', { style: 'background:var(--text-secondary); height:2px' }), 'R = 1']));
+drawers.ebo = () => { eboCurve(); eboDraw(); };
+
+// ---------- boot ----------
+const first = ['hag', 'flu', 'ebo'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hag';
+show(first);
+let lastW = innerWidth;
+onResize(document.querySelector('main'), () => { if (Math.abs(innerWidth - lastW) > 4) { lastW = innerWidth; drawers[current](); } });
+addEventListener('themechange', () => drawers[current]());
+</script>
+</body>
+</html>
