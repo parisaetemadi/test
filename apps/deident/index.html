@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHI Scrubber — de-identify clinical notes in your browser</title>
+<meta name="description" content="Paste a clinical note and watch names, dates, phone numbers, addresses and IDs get found and replaced, entirely in your browser.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .panes { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+  @media (max-width: 920px) { .panes { grid-template-columns: 1fr; } }
+  textarea#in { min-height: 380px; }
+  .out { font-family: var(--mono); font-size: 12.5px; line-height: 1.75; white-space: pre-wrap; word-break: break-word;
+         background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; min-height: 380px; }
+  mark { background: none; color: inherit; border-radius: 4px; padding: 1px 3px; box-shadow: inset 0 0 0 1px currentColor; }
+  mark[data-t] { position: relative; }
+  .badge { display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color: var(--good); border:1px solid color-mix(in srgb, var(--good) 40%, transparent); padding: 4px 10px; border-radius: 999px; }
+  .hipaa { display:grid; grid-template-columns: repeat(auto-fill, minmax(230px,1fr)); gap: 6px 18px; font-size: 13px; color: var(--text-secondary); }
+  .hipaa div { display:flex; gap:8px; align-items:baseline; }
+  .hipaa .y { color: var(--good); } .hipaa .n { color: var(--text-faint); }
+  .toolbar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom: 14px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · health data</div>
+    <h1>PHI Scrubber</h1>
+    <p class="lede">Before notes can be used for research, the identifiers have to go. Paste one in and watch the rules find them. <span class="badge">● runs only in your browser — nothing is sent</span></p>
+  </header>
+
+  <div class="panel">
+    <div class="toolbar">
+      <div id="mode"></div>
+      <label class="switch"><input type="checkbox" id="shift"> Shift dates by <span class="num" id="shiftN">—</span> days (keeps intervals)</label>
+      <span style="flex:1"></span>
+      <select id="sample" style="width:auto"></select>
+    </div>
+    <div class="panes">
+      <div><div class="eyebrow">Original note</div><textarea id="in" spellcheck="false" aria-label="Clinical note to scrub"></textarea></div>
+      <div><div class="eyebrow">De-identified</div><div class="out" id="out" aria-live="polite"></div></div>
+    </div>
+    <div class="legend" id="legend" style="margin-top:14px"></div>
+  </div>
+
+  <div class="grid cols-2" style="margin-top:18px">
+    <div class="panel">
+      <header><h2>Found in this note</h2></header>
+      <div id="bars"></div>
+    </div>
+    <div class="panel">
+      <header><h2>How well do the rules work?</h2></header>
+      <div id="score"></div>
+      <p class="note">Scored on 10 hand-labelled synthetic notes (all names and numbers invented) that also contain eponyms like <em>Parkinson</em>, <em>Down syndrome</em> and <em>Bell palsy</em>, which must survive. The rules were tuned on these same notes, so this is a ceiling, not a guarantee — real notes have nicknames, typos and rare names.</p>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <header><h2>HIPAA Safe Harbor's 18 identifiers</h2><span class="hint">45 CFR §164.514(b)(2)</span></header>
+    <div class="hipaa" id="hipaa"></div>
+  </div>
+</main>
+<footer class="foot">Lab · PHI Scrubber · rule-based; a floor for de-identification, not a certificate.</footer>
+
+<script type="module">
+import { mountChrome, segmented } from '../../assets/lab.mjs';
+import { h, el, newChart, scaleLinear } from '../../assets/viz.mjs';
+import { scrub, score, TYPES } from './deident.mjs';
+import { NOTES, parse } from '../../test/fixtures/deid-notes.mjs';
+
+mountChrome('PHI Scrubber');
+
+// Six groups, six palette slots in fixed order — twelve types would have to cycle colours.
+const GROUPS = [
+  ['Names', ['NAME']], ['Dates & ages', ['DATE', 'AGE']], ['Contact', ['PHONE', 'EMAIL']],
+  ['ID numbers', ['SSN', 'MRN', 'ID']], ['Location', ['ADDRESS', 'ZIP']], ['Web', ['URL', 'IP']],
+];
+const COLOR = {};
+GROUPS.forEach(([, types], i) => types.forEach((t) => { COLOR[t] = `var(--series-${i + 1})`; }));
+document.getElementById('legend').append(...GROUPS.map(([name, types], i) => h('span', {}, [h('i', { style: `background:var(--series-${i + 1})` }), `${name} (${types.join(', ')})`])));
+
+let mode = 'tag';
+segmented(document.getElementById('mode'), [['tag', '[TAGS]'], ['surrogate', 'Fake names'], ['redact', '█ Redact']], 'tag', (v) => { mode = v; update(); });
+const shiftDays = 20 + Math.floor(Math.random() * 300);
+document.getElementById('shiftN').textContent = '+' + shiftDays;
+const shiftBox = document.getElementById('shift');
+shiftBox.addEventListener('change', () => update());
+
+const input = document.getElementById('in');
+const sample = document.getElementById('sample');
+NOTES.forEach((n, i) => sample.append(h('option', { value: i, text: `Sample note ${i + 1}` })));
+sample.addEventListener('change', () => { input.value = parse(NOTES[+sample.value]).text; update(); });
+input.value = parse(NOTES[0]).text + '\n\n' + parse(NOTES[6]).text;
+input.addEventListener('input', () => update());
+
+function update() {
+  const text = input.value;
+  const { spans, pieces } = scrub(text, { mode, shiftDays: shiftBox.checked ? shiftDays : 0 });
+  const out = document.getElementById('out');
+  out.replaceChildren(...pieces.map((p) => (typeof p === 'string'
+    ? document.createTextNode(p)
+    : h('mark', { title: `${p.type}: ${p.orig}`, style: `color:${COLOR[p.type]}` }, [p.rep]))));
+  drawBars(spans);
+}
+
+function drawBars(spans) {
+  const counts = {};
+  for (const s of spans) counts[s.type] = (counts[s.type] || 0) + 1;
+  const rows = TYPES.filter((t) => counts[t]).sort((a, b) => counts[b] - counts[a]);
+  const box = document.getElementById('bars');
+  if (!rows.length) { box.textContent = 'Nothing found.'; return; }
+  const w = box.clientWidth || 400, rowH = 26;
+  const { svg } = newChart(w, rows.length * rowH + 8, { t: 4, r: 30, b: 4, l: 70 });
+  const max = Math.max(...rows.map((t) => counts[t]));
+  const x = scaleLinear(0, max, 70, w - 34);
+  rows.forEach((t, i) => {
+    const y = 4 + i * rowH;
+    svg.append(el('text', { class: 'tick', x: 62, y: y + 15, 'text-anchor': 'end' }, t));
+    svg.append(el('rect', { x: 70, y: y + 4, width: Math.max(4, x(counts[t]) - 70), height: rowH - 10, rx: 4, fill: COLOR[t] }));
+    svg.append(el('text', { class: 'mark-label', x: x(counts[t]) + 6, y: y + 15 }, String(counts[t])));
+  });
+  box.replaceChildren(svg);
+}
+
+function drawScore() {
+  const tot = {};
+  for (const n of NOTES) {
+    const { text, gold } = parse(n);
+    const { res } = score(text, gold);
+    for (const [k, v] of Object.entries(res)) { const t = (tot[k] ||= { tp: 0, fn: 0, fp: 0 }); t.tp += v.tp; t.fn += v.fn; t.fp += v.fp; }
+  }
+  const rows = Object.entries(tot).sort((a, b) => (b[1].tp + b[1].fn) - (a[1].tp + a[1].fn));
+  const table = h('table', { class: 'data' }, [
+    h('thead', {}, [h('tr', {}, ['Identifier', 'Labelled', 'Recall', 'False alarms'].map((t) => h('th', { text: t })))]),
+    h('tbody', {}, rows.map(([k, v]) => h('tr', {}, [
+      h('td', { text: k }), h('td', { text: String(v.tp + v.fn) }),
+      h('td', { text: ((v.tp / (v.tp + v.fn || 1)) * 100).toFixed(0) + '%' }), h('td', { text: String(v.fp) }),
+    ]))),
+  ]);
+  document.getElementById('score').replaceChildren(table);
+}
+
+const HIPAA = [
+  ['Names', 1], ['Geographic units smaller than a state (street, city, ZIP)', 1], ['Dates (except year) and ages over 89', 1],
+  ['Telephone numbers', 1], ['Fax numbers', 1], ['Email addresses', 1], ['Social Security numbers', 1],
+  ['Medical record numbers', 1], ['Health plan beneficiary numbers', 1], ['Account numbers', 1],
+  ['Certificate / license numbers', 1], ['Vehicle identifiers & plates', 0], ['Device identifiers & serials', 1],
+  ['URLs', 1], ['IP addresses', 1], ['Biometric identifiers', 0], ['Full-face photographs', 0], ['Any other unique code', 0],
+];
+document.getElementById('hipaa').append(...HIPAA.map(([t, y]) => h('div', {}, [h('span', { class: y ? 'y' : 'n', text: y ? '✓' : '—' }), h('span', { text: t })])));
+
+drawScore();
+update();
+</script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Survival Lab — Kaplan–Meier and log-rank, live</title>
+<meta name="description" content="Simulate a two-arm trial with censoring and read it like a paper: Kaplan–Meier curves, number at risk, median survival and a log-rank test.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .risk { font-family: var(--mono); font-size: 11.5px; color: var(--text-secondary); }
+  .risk .row { display:flex; align-items:center; height: 20px; position: relative; }
+  .risk .lab { position:absolute; left:0; width: 44px; font-family: var(--sans); color: var(--text-faint); }
+  .risk .cell { position:absolute; transform: translateX(-50%); }
+  .verdict { font-size: 15px; margin: 4px 0 0; color: var(--text-secondary); }
+  .verdict b { color: var(--text-primary); font-weight: 600; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · biostatistics</div>
+    <h1>Survival Lab</h1>
+    <p class="lede">Run a clinical trial in a second. Pick how well the new treatment really works, then see what one trial — or 300 of them — would show you.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side">
+      <header><h2>The truth</h2><span class="hint">unknown in real life</span></header>
+      <div id="c-truth"></div>
+      <header style="margin-top:16px"><h2>The trial</h2></header>
+      <div id="c-trial"></div>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn primary" id="again">↻ Run another trial</button>
+        <button class="btn" id="many">Run 300 trials</button>
+      </div>
+      <label class="switch" style="margin-top:14px"><input type="checkbox" id="ci" checked> Show 95% confidence bands</label>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <header><h2>Kaplan–Meier curves</h2><span class="hint">ticks = censored · dashed = median</span></header>
+        <p class="verdict" id="verdict"></p>
+        <div id="km" style="margin-top:10px"></div>
+        <div class="risk" id="risk"></div>
+        <div class="legend" id="legend" style="margin-top:12px"></div>
+        <div id="km-table"></div>
+      </div>
+
+      <div class="panel"><div id="stats"></div></div>
+
+      <div class="panel">
+        <header><h2>300 identical trials</h2><span class="hint">same truth, different luck</span></header>
+        <div id="many-out"><p class="note" style="margin-top:0">Press <strong>Run 300 trials</strong> to see the spread of estimated hazard ratios and how often the trial would “succeed” (p &lt; 0.05). That share is the study's <em>power</em>.</p></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>The methods</h2></header>
+        <div class="eq">Ŝ(t) = ∏ over event times tᵢ ≤ t of (1 − dᵢ / nᵢ)                     Kaplan & Meier (1958)
+Var: Greenwood (1926), band on log(−log Ŝ)
+log-rank χ² = (O₁ − E₁)² / V,  Eⱼ = Σ dᵢ·nⱼᵢ/nᵢ,  V = Σ dᵢ(n₁ᵢ/nᵢ)(1 − n₁ᵢ/nᵢ)(nᵢ − dᵢ)/(nᵢ − 1)
+HR (Peto) = exp((O₁ − E₁)/V)</div>
+        <p class="note"><strong>Checked against the textbook.</strong> On Freireich's 1963 6-MP leukemia data this page's code gives median 23 weeks, Ŝ(10) = 0.753 and log-rank χ² = 16.79 — the published values. Trials here are simulated with exponential event times.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Survival Lab · Kaplan–Meier, Greenwood, Mantel–Haenszel log-rank.</footer>
+
+<script type="module">
+import { mountChrome, slider, stats } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, scaleLog, stepPath, el, h, tooltip, onResize, pct, ticks, tableView } from '../../assets/viz.mjs';
+import { simulateTrial, kaplanMeier, median, logRank, atRisk, survivalAt } from './survival.mjs';
+
+mountChrome('Survival Lab');
+
+const ARMS = [{ name: 'Control', c: 'var(--series-1)' }, { name: 'Treatment', c: 'var(--series-2)' }];
+document.getElementById('legend').append(...ARMS.map((a) => h('span', {}, [h('i', { style: `background:${a.c}` }), a.name])));
+
+let seed = 11;
+const ct = document.getElementById('c-truth'), cr = document.getElementById('c-trial');
+const hr = slider(ct, { label: 'True hazard ratio', min: 0.3, max: 1.5, step: 0.01, value: 0.7, fmt: (v) => v.toFixed(2), sub: '< 1 means the treatment lowers the risk of the event', onInput: () => run() });
+const med = slider(ct, { label: 'Control median survival (months)', min: 3, max: 48, step: 1, value: 12, onInput: () => run() });
+const n = slider(cr, { label: 'Patients per arm', min: 20, max: 500, step: 10, value: 150, onInput: () => run() });
+const acc = slider(cr, { label: 'Enrolment period (months)', min: 1, max: 36, step: 1, value: 12, onInput: () => run() });
+const fu = slider(cr, { label: 'Extra follow-up (months)', min: 0, max: 48, step: 1, value: 18, onInput: () => run() });
+const drop = slider(cr, { label: 'Dropout per year', min: 0, max: 0.4, step: 0.01, value: 0.05, fmt: (v) => pct(v, 0), onInput: () => run() });
+const ciBox = document.getElementById('ci');
+ciBox.addEventListener('change', () => draw());
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'ev', label: 'Events (C / T)' },
+  { key: 'm0', label: 'Median control', unit: 'mo' },
+  { key: 'm1', label: 'Median treatment', unit: 'mo' },
+  { key: 'hr', label: 'Estimated HR' },
+  { key: 'ci', label: 'HR 95% CI' },
+  { key: 'p', label: 'Log-rank p' },
+]);
+
+const params = () => ({ n: n(), median: med(), hr: hr(), accrual: acc(), followUp: fu(), dropout: drop(), seed });
+let recs, kms, lr, kmW = 760;
+const tip = tooltip();
+
+function run() {
+  recs = simulateTrial(params());
+  kms = [0, 1].map((a) => kaplanMeier(recs.filter((r) => r.arm === a)));
+  lr = logRank(recs);
+  const m0 = median(kms[0]), m1 = median(kms[1]);
+  st.set('ev', `${kms[0].events} / ${kms[1].events}`);
+  st.set('m0', Number.isFinite(m0) ? m0.toFixed(1) : 'not reached');
+  st.set('m1', Number.isFinite(m1) ? m1.toFixed(1) : 'not reached');
+  st.set('hr', lr.hrPeto.toFixed(2));
+  const lo = Math.exp(Math.log(lr.hrPeto) - 1.96 * lr.hrLogSe), hi = Math.exp(Math.log(lr.hrPeto) + 1.96 * lr.hrLogSe);
+  st.set('ci', `${lo.toFixed(2)}–${hi.toFixed(2)}`);
+  const sig = lr.p < 0.05;
+  st.set('p', lr.p < 0.001 ? '<0.001' : lr.p.toFixed(3), sig ? 'var(--good)' : '');
+  const truthBetter = hr() < 1, truthNone = Math.abs(hr() - 1) < 0.005;
+  let v;
+  if (sig && lr.hrPeto < 1) v = `This trial <b>found a benefit</b> (p ${lr.p < 0.001 ? '< 0.001' : '= ' + lr.p.toFixed(3)}).`;
+  else if (sig) v = `This trial <b>found harm</b> (p ${lr.p < 0.001 ? '< 0.001' : '= ' + lr.p.toFixed(3)}).`;
+  else v = `This trial <b>found no clear difference</b> (p = ${lr.p.toFixed(3)}).`;
+  if (truthNone && sig) v += ' The truth is no effect — this is a false positive.';
+  else if (!truthNone && !sig) v += ` The truth is HR ${hr().toFixed(2)} — a real effect the trial missed.`;
+  document.getElementById('verdict').innerHTML = v;
+  draw();
+}
+
+onResize(document.getElementById('km'), (w) => { kmW = w; draw(); });
+
+function draw() {
+  if (!kms) return;
+  const T = acc() + fu();
+  const { svg, plot } = newChart(kmW, 320, { t: 12, r: 16, b: 34, l: 48 });
+  const x = scaleLinear(0, T, plot.x0, plot.x1);
+  const y = scaleLinear(0, 1, plot.y1, plot.y0);
+  const xt = ticks(0, T, 8);
+  drawAxes(svg, plot, x, y, { xTicks: xt, yFmt: (v) => Math.round(v * 100) + '%', xTitle: 'months since enrolment', yTitle: 'event-free' });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(0.5), y2: y(0.5), stroke: 'var(--text-faint)', 'stroke-dasharray': '2 4', opacity: .6 }));
+  kms.forEach((km, a) => {
+    const steps = km.steps.concat([{ t: T, s: km.steps.at(-1).s, lo: km.steps.at(-1).lo, hi: km.steps.at(-1).hi }]);
+    if (ciBox.checked) {
+      let d = `M${x(0)} ${y(1)}`;
+      for (let i = 1; i < steps.length; i++) d += `H${x(steps[i].t)}V${y(steps[i].hi)}`;
+      let back = '';
+      for (let i = steps.length - 1; i >= 1; i--) back += `V${y(steps[i].lo)}H${x(steps[i - 1].t)}`;
+      svg.append(el('path', { d: d + back + 'Z', fill: ARMS[a].c, opacity: 0.13 }));
+    }
+    svg.append(el('path', { class: 'series', d: stepPath(steps.map((s) => [x(s.t), y(s.s)])), stroke: ARMS[a].c }));
+    for (const c of km.censorTimes) {
+      if (c.t > T) continue;
+      svg.append(el('line', { x1: x(c.t), x2: x(c.t), y1: y(c.s) - 4, y2: y(c.s) + 4, stroke: ARMS[a].c, 'stroke-width': 1.2 }));
+    }
+    const m = median(km);
+    if (Number.isFinite(m)) svg.append(el('line', { x1: x(m), x2: x(m), y1: y(0.5), y2: plot.y1, stroke: ARMS[a].c, 'stroke-dasharray': '3 3', opacity: .8 }));
+  });
+  const vline = el('line', { class: 'axis-line', y1: plot.y0, y2: plot.y1, x1: -9, x2: -9, opacity: 0 });
+  svg.append(vline);
+  const hit = el('rect', { x: plot.x0, y: plot.y0, width: plot.x1 - plot.x0, height: plot.y1 - plot.y0, fill: 'transparent' });
+  hit.addEventListener('pointermove', (ev) => {
+    const b = svg.getBoundingClientRect();
+    const t = Math.max(0, x.invert(((ev.clientX - b.left) / b.width) * kmW));
+    vline.setAttribute('x1', x(t)); vline.setAttribute('x2', x(t)); vline.setAttribute('opacity', .55);
+    tip.show(ev.clientX, ev.clientY - 10, `Month ${t.toFixed(1)}`, kms.map((km, a) => ({
+      label: `${ARMS[a].name} (${atRisk(recs.filter((r) => r.arm === a), t)} at risk)`, value: pct(survivalAt(km.steps, t), 1), color: ARMS[a].c,
+    })));
+  });
+  hit.addEventListener('pointerleave', () => { tip.hide(); vline.setAttribute('opacity', 0); });
+  svg.append(hit);
+  document.getElementById('km').replaceChildren(svg);
+
+  const risk = document.getElementById('risk');
+  risk.replaceChildren(h('div', { class: 'row', style: 'color:var(--text-faint);font-family:var(--sans)' }, [h('span', { class: 'lab', text: 'At risk' })]));
+  const scale = kmW > 0 ? risk.clientWidth / kmW : 1;
+  [0, 1].forEach((a) => {
+    const row = h('div', { class: 'row' }, [h('span', { class: 'lab', style: `color:${ARMS[a].c}`, text: ARMS[a].name.slice(0, 5) })]);
+    for (const t of xt) row.append(h('span', { class: 'cell', style: `left:${x(t) * scale}px`, text: String(atRisk(recs.filter((r) => r.arm === a), t)) }));
+    risk.append(row);
+  });
+
+  const tb = document.getElementById('km-table');
+  tb.replaceChildren();
+  tableView(tb, ['Month', 'Control S(t)', 'Treatment S(t)', 'Control at risk', 'Treatment at risk'],
+    xt.map((t) => [t, pct(survivalAt(kms[0].steps, t), 1), pct(survivalAt(kms[1].steps, t), 1), atRisk(recs.filter((r) => r.arm === 0), t), atRisk(recs.filter((r) => r.arm === 1), t)]));
+}
+
+document.getElementById('again').addEventListener('click', () => { seed++; run(); });
+
+document.getElementById('many').addEventListener('click', async () => {
+  const out = document.getElementById('many-out');
+  out.textContent = 'running…';
+  await new Promise((r) => setTimeout(r, 20));
+  const res = [];
+  for (let s = 1; s <= 300; s++) {
+    const r = logRank(simulateTrial({ ...params(), seed: 10000 + s }));
+    res.push(r);
+  }
+  const sigShare = res.filter((r) => r.p < 0.05 && r.hrPeto < 1).length / res.length;
+  const anySig = res.filter((r) => r.p < 0.05).length / res.length;
+  const w = out.clientWidth || 700;
+  const { svg, plot } = newChart(w, 220, { t: 12, r: 16, b: 34, l: 40 });
+  const x = scaleLog(0.2, 2.5, plot.x0, plot.x1);
+  const bins = 40, edges = [];
+  for (let i = 0; i <= bins; i++) edges.push(0.2 * (12.5 ** (i / bins)));
+  const counts = new Array(bins).fill(0), sigc = new Array(bins).fill(0);
+  for (const r of res) {
+    const v = Math.min(2.49, Math.max(0.2, r.hrPeto));
+    const b = Math.min(bins - 1, Math.floor((Math.log(v / 0.2) / Math.log(12.5)) * bins));
+    counts[b]++; if (r.p < 0.05) sigc[b]++;
+  }
+  const y = scaleLinear(0, Math.max(...counts) * 1.1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0.25, 0.5, 0.75, 1, 1.5, 2], xFmt: (v) => v, xTitle: 'estimated hazard ratio (log scale)', yTitle: 'trials' });
+  for (let i = 0; i < bins; i++) {
+    if (!counts[i]) continue;
+    const x0 = x(edges[i]) + 1, x1 = x(edges[i + 1]) - 1;
+    svg.append(el('rect', { x: x0, width: Math.max(1, x1 - x0), y: y(counts[i] - sigc[i]), height: y(0) - y(counts[i] - sigc[i]), fill: 'var(--text-faint)', opacity: .55, rx: 2 }));
+    if (sigc[i]) svg.append(el('rect', { x: x0, width: Math.max(1, x1 - x0), y: y(counts[i]), height: y(counts[i] - sigc[i]) - y(counts[i]) - (counts[i] - sigc[i] ? 2 : 0), fill: 'var(--series-1)', rx: 2 }));
+  }
+  svg.append(el('line', { x1: x(hr()), x2: x(hr()), y1: plot.y0, y2: plot.y1, stroke: 'var(--series-2)', 'stroke-width': 2 }));
+  svg.append(el('text', { class: 'mark-label', x: x(hr()) + 6, y: plot.y0 + 12 }, `true HR ${hr().toFixed(2)}`));
+  out.replaceChildren(
+    h('p', { class: 'verdict', html: `<b>${pct(anySig, 0)}</b> of trials reached p &lt; 0.05${hr() < 0.995 ? ` — that is the study's <b>power</b> (benefit found: ${pct(sigShare, 0)})` : hr() > 1.005 ? '' : ' — with no true effect, that is the <b>false-positive rate</b> (≈ 5% by design)'}.` }),
+    svg,
+    h('div', { class: 'legend', style: 'margin-top:8px' }, [
+      h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'p < 0.05']),
+      h('span', {}, [h('i', { style: 'background:var(--text-faint)' }), 'not significant']),
+    ]),
+  );
+});
+
+run();
+</script>
+</body>
+</html>

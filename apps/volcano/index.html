@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expression Explorer — volcano plot, FDR and clustered heatmap</title>
+<meta name="description" content="A simulated RNA-seq experiment: t-tests on 2,000 genes, Benjamini–Hochberg FDR, an interactive volcano plot and a clustered heatmap of the hits.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  #heat canvas { width: 100%; display:block; border-radius: 6px; image-rendering: pixelated; }
+  .scale { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--series-1), var(--diverge-mid), var(--series-8)); margin-top: 8px; }
+  .scale-l { display:flex; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--text-faint); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Biotech · genomics</div>
+    <h1>Expression Explorer</h1>
+    <p class="lede">An experiment on 2,000 genes, a few of which really change. Test them all at once and you'll find false hits by chance — unless you control the false discovery rate. Here, unlike real life, you can check against the truth.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side">
+      <header><h2>Experiment</h2><span class="hint">simulated</span></header>
+      <div id="c-exp"></div>
+      <div class="btn-row" style="margin-bottom:16px"><button class="btn" id="reroll">↻ Re-run experiment</button></div>
+      <header><h2>Analysis</h2></header>
+      <div id="method" style="margin-bottom:14px"></div>
+      <div id="c-an"></div>
+      <label class="switch" style="margin-top:10px"><input type="checkbox" id="truth"> Ring the genes that truly changed</label>
+    </aside>
+
+    <section class="grid">
+      <div class="panel"><div id="stats"></div></div>
+      <div class="panel">
+        <header><h2>Volcano plot</h2><span class="hint">each dot is a gene · hover for details</span></header>
+        <div id="volcano"></div>
+        <div class="legend" id="legend" style="margin-top:8px"></div>
+      </div>
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>Top hits, clustered</h2><span class="hint">z-score per gene</span></header>
+          <div id="heat"></div>
+          <div class="scale"></div><div class="scale-l"><span>−2</span><span>0</span><span>+2</span></div>
+        </div>
+        <div class="panel">
+          <header><h2>p-value histogram</h2><span class="hint">the first thing to check</span></header>
+          <div id="phist"></div>
+          <p class="note">Genes with no real change give a flat floor of p-values. Real changes pile up near 0. BH estimates how much of that pile is just the floor.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <header><h2>The methods</h2></header>
+        <div class="eq">Welch t = (x̄ₜ − x̄꜀) / √(s²ₜ/nₜ + s²꜀/n꜀)                 df: Welch–Satterthwaite
+moderated t: s̃² = (d₀·s₀² + d·s²) / (d₀ + d),  df = d₀ + d      (limma-style, d₀ = 4, s₀² = median s²)
+BH: q₍ᵢ₎ = min over k ≥ i of (m/k)·p₍ₖ₎                          Benjamini & Hochberg (1995)
+heatmap rows: average-linkage clustering on 1 − Pearson r</div>
+        <p class="note"><strong>Why moderated t?</strong> With 3–4 replicates, some genes look precise by luck and others look noisy by luck. Borrowing strength across genes (Smyth, 2004) steadies the variance — compare the two methods at 4 replicates. All data on this page are simulated on log₂ scale.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Expression Explorer · Welch &amp; moderated t, Benjamini–Hochberg FDR, hierarchical clustering.</footer>
+
+<script type="module">
+import { mountChrome, slider, segmented, stats, cssVar } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, linePath, el, h, tooltip, onResize, pct, fmt } from '../../assets/viz.mjs';
+import { simulate, analyse, calls, hclust } from './volcano.mjs';
+
+mountChrome('Expression Explorer');
+
+let seed = 7, method = 'moderated';
+const ce = document.getElementById('c-exp'), ca = document.getElementById('c-an');
+const reps = slider(ce, { label: 'Replicates per group', min: 2, max: 12, step: 1, value: 4, onInput: () => rerun() });
+const share = slider(ce, { label: 'Genes that truly change', min: 0, max: 0.3, step: 0.01, value: 0.08, fmt: (v) => pct(v, 0), onInput: () => rerun() });
+const eff = slider(ce, { label: 'Typical change (log₂ fold)', min: 0.3, max: 3, step: 0.1, value: 1.5, fmt: (v) => v.toFixed(1) + ` (${(2 ** v).toFixed(1)}×)`, onInput: () => rerun() });
+const noise = slider(ce, { label: 'Biological noise (SD)', min: 0.2, max: 1.5, step: 0.05, value: 0.6, fmt: (v) => v.toFixed(2), onInput: () => rerun() });
+segmented(document.getElementById('method'), [['welch', 'Welch t-test'], ['moderated', 'Moderated t']], method, (v) => { method = v; reanalyse(); });
+const fdr = slider(ca, { label: 'False discovery rate (q)', min: 0.001, max: 0.25, step: 0.001, value: 0.05, fmt: (v) => v.toFixed(3), onInput: () => draw() });
+const minL = slider(ca, { label: 'Minimum |log₂ fold change|', min: 0, max: 3, step: 0.1, value: 1, fmt: (v) => v.toFixed(1), onInput: () => draw() });
+const truthBox = document.getElementById('truth');
+truthBox.addEventListener('change', () => draw());
+document.getElementById('reroll').addEventListener('click', () => { seed++; rerun(); });
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'up', label: 'Up' }, { key: 'down', label: 'Down' }, { key: 'tp', label: 'Real changes found' },
+  { key: 'fp', label: 'False hits' }, { key: 'fdp', label: 'Actual false share' }, { key: 'power', label: 'Power' },
+]);
+document.getElementById('legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--series-2)' }), 'up in treated']),
+  h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'down in treated']),
+  h('span', {}, [h('i', { style: 'background:var(--text-faint)' }), 'not significant']),
+);
+
+let data, res;
+function rerun() { data = simulate({ genes: 2000, n: reps(), deShare: share(), effect: eff(), noise: noise(), seed }); reanalyse(); }
+function reanalyse() { res = analyse(data, method); draw(); }
+
+const W = {};
+const tip = tooltip();
+for (const id of ['volcano', 'heat', 'phist']) onResize(document.getElementById(id), (w) => { W[id] = w; draw(); });
+
+const hitOf = (r) => r.q < fdr() && Math.abs(r.lfc) >= minL();
+function draw() {
+  if (!res) return;
+  const c = calls(res, fdr(), minL());
+  st.set('up', String(c.up)); st.set('down', String(c.down));
+  st.set('tp', `${c.tp} of ${c.tp + c.fn}`);
+  st.set('fp', String(c.fp));
+  st.set('fdp', pct(c.fdp, 1), c.fdp > fdr() * 1.5 && c.fp > 1 ? 'var(--series-2)' : '');
+  st.set('power', pct(c.power, 0));
+  drawVolcano(); drawHeat(); drawHist();
+}
+
+function drawVolcano() {
+  const w = W.volcano || 760;
+  const { svg, plot } = newChart(w, 380, { t: 12, r: 16, b: 36, l: 48 });
+  const lim = Math.max(3, Math.ceil(Math.max(...res.map((r) => Math.abs(r.lfc)))));
+  const ymax = Math.max(4, Math.ceil(Math.max(...res.map((r) => -Math.log10(Math.max(r.p, 1e-300)))) ));
+  const x = scaleLinear(-lim, lim, plot.x0, plot.x1), y = scaleLinear(0, Math.min(ymax, 30), plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTitle: 'log₂ fold change (treated vs control)', yTitle: '−log₁₀ p', gridX: true });
+  // significance threshold: largest p among hits by q
+  const hitsP = res.filter((r) => r.q < fdr()).map((r) => r.p);
+  if (hitsP.length) {
+    const pc = Math.max(...hitsP);
+    svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(-Math.log10(pc)), y2: y(-Math.log10(pc)), stroke: 'var(--text-faint)', 'stroke-dasharray': '4 3' }));
+    svg.append(el('text', { class: 'tick', x: plot.x0 + 4, y: y(-Math.log10(pc)) - 5 }, `q = ${fdr()}`));
+  }
+  for (const v of [-minL(), minL()]) if (minL() > 0) svg.append(el('line', { x1: x(v), x2: x(v), y1: plot.y0, y2: plot.y1, stroke: 'var(--text-faint)', 'stroke-dasharray': '4 3' }));
+  const g = el('g');
+  const pts = [];
+  const sorted = res.slice().sort((a, b) => hitOf(a) - hitOf(b));
+  for (const r of sorted) {
+    const cx = x(r.lfc), cy = y(Math.min(30, -Math.log10(Math.max(r.p, 1e-300))));
+    const hit = hitOf(r);
+    const fill = hit ? (r.lfc > 0 ? 'var(--series-2)' : 'var(--series-1)') : 'var(--text-faint)';
+    g.append(el('circle', { cx: cx.toFixed(1), cy: cy.toFixed(1), r: hit ? 3.2 : 2.2, fill, opacity: hit ? 0.95 : 0.35 }));
+    if (truthBox.checked && r.de) g.append(el('circle', { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 5, fill: 'none', stroke: 'var(--text-primary)', 'stroke-width': 1, opacity: .7 }));
+    pts.push([cx, cy, r]);
+  }
+  svg.append(g);
+  const top = res.filter(hitOf).sort((a, b) => a.p - b.p).slice(0, 5);
+  for (const r of top) svg.append(el('text', { class: 'mark-label', x: x(r.lfc) + (r.lfc > 0 ? 6 : -6), y: y(Math.min(30, -Math.log10(r.p))) + 4, 'text-anchor': r.lfc > 0 ? 'start' : 'end', style: 'font-size:10.5px' }, r.name));
+  const hit = el('rect', { x: plot.x0, y: plot.y0, width: plot.x1 - plot.x0, height: plot.y1 - plot.y0, fill: 'transparent' });
+  const ring = el('circle', { r: 6, fill: 'none', stroke: 'var(--text-primary)', 'stroke-width': 1.5, opacity: 0 });
+  svg.append(ring);
+  hit.addEventListener('pointermove', (ev) => {
+    const b = svg.getBoundingClientRect(), px = ((ev.clientX - b.left) / b.width) * w, py = ((ev.clientY - b.top) / b.height) * 380;
+    let best = null, bd = 144;
+    for (const p of pts) { const d = (p[0] - px) ** 2 + (p[1] - py) ** 2; if (d < bd) { bd = d; best = p; } }
+    if (!best) { tip.hide(); ring.setAttribute('opacity', 0); return; }
+    const r = best[2];
+    ring.setAttribute('cx', best[0]); ring.setAttribute('cy', best[1]); ring.setAttribute('opacity', 1);
+    tip.show(ev.clientX, ev.clientY - 12, r.name, [
+      { label: 'log₂ FC', value: r.lfc.toFixed(2) }, { label: 'p', value: r.p.toExponential(1) }, { label: 'q (BH)', value: r.q.toExponential(1) },
+      { label: 'Truth', value: r.de ? `changed (${r.trueLfc.toFixed(2)})` : 'no change' },
+    ]);
+  });
+  hit.addEventListener('pointerleave', () => { tip.hide(); ring.setAttribute('opacity', 0); });
+  svg.append(hit);
+  document.getElementById('volcano').replaceChildren(svg);
+}
+
+function drawHeat() {
+  const box = document.getElementById('heat');
+  const hits = res.filter(hitOf).sort((a, b) => a.q - b.q).slice(0, 60);
+  if (hits.length < 2) { box.replaceChildren(h('p', { class: 'note', text: 'Fewer than two hits — loosen the thresholds or add replicates.' })); return; }
+  const rows = hits.map((r) => {
+    const v = r.ctl.concat(r.trt), m = v.reduce((a, b) => a + b, 0) / v.length;
+    const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1)) || 1;
+    return v.map((x) => (x - m) / sd);
+  });
+  const order = hclust(rows);
+  const nc = rows[0].length, w = W.heat || 400, cellH = Math.max(4, Math.min(10, Math.floor(320 / rows.length)));
+  const head = 14, H = head + rows.length * cellH;
+  const cv = h('canvas');
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const lo = cssVar('--series-1'), mid = cssVar('--diverge-mid'), hi = cssVar('--series-8');
+  const mix = (a, b, t) => {
+    const pa = a.match(/\w\w/g).map((x) => parseInt(x, 16)), pb = b.match(/\w\w/g).map((x) => parseInt(x, 16));
+    return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`;
+  };
+  const color = (z) => { const t = Math.max(-1, Math.min(1, z / 2)); return t < 0 ? mix(mid, lo, -t) : mix(mid, hi, t); };
+  const cw = w / nc;
+  for (let j = 0; j < nc; j++) { ctx.fillStyle = j < nc / 2 ? cssVar('--text-faint') : cssVar('--series-2'); ctx.fillRect(j * cw + 1, 0, cw - 2, head - 4); }
+  order.forEach((ri, i) => rows[ri].forEach((z, j) => { ctx.fillStyle = color(z); ctx.fillRect(j * cw, head + i * cellH, cw - 1, cellH - 1); }));
+  cv.addEventListener('pointermove', (ev) => {
+    const b = cv.getBoundingClientRect(), i = Math.floor((ev.clientY - b.top - head) / cellH), j = Math.floor((ev.clientX - b.left) / cw);
+    if (i < 0 || i >= order.length) return tip.hide();
+    const r = hits[order[i]];
+    tip.show(ev.clientX, ev.clientY - 10, r.name, [{ label: j < nc / 2 ? `control ${j + 1}` : `treated ${j - nc / 2 + 1}`, value: 'z ' + rows[order[i]][j].toFixed(2) }, { label: 'log₂ FC', value: r.lfc.toFixed(2) }]);
+  });
+  cv.addEventListener('pointerleave', () => tip.hide());
+  box.replaceChildren(h('div', { class: 'legend', style: 'margin-bottom:6px' }, [h('span', {}, [h('i', { style: 'background:var(--text-faint)' }), 'control']), h('span', {}, [h('i', { style: 'background:var(--series-2)' }), 'treated']), h('span', { text: `${hits.length} genes` })]), cv);
+}
+
+function drawHist() {
+  const w = W.phist || 400;
+  const { svg, plot } = newChart(w, 220, { t: 10, r: 12, b: 32, l: 40 });
+  const bins = 20, cnt = new Array(bins).fill(0);
+  for (const r of res) cnt[Math.min(bins - 1, Math.floor(r.p * bins))]++;
+  const x = scaleLinear(0, 1, plot.x0, plot.x1), y = scaleLinear(0, Math.max(...cnt) * 1.08, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0, 0.25, 0.5, 0.75, 1], xTitle: 'p-value' });
+  const floor = res.length / bins * (1 - share());
+  cnt.forEach((c, i) => {
+    const x0 = x(i / bins) + 1, x1 = x((i + 1) / bins) - 1;
+    svg.append(el('rect', { x: x0, width: x1 - x0, y: y(c), height: Math.max(0, y(0) - y(c)), rx: 3, fill: i === 0 ? 'var(--series-1)' : 'var(--text-faint)', opacity: i === 0 ? 1 : 0.6 }));
+  });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(floor), y2: y(floor), stroke: 'var(--series-2)', 'stroke-dasharray': '4 3' }));
+  svg.append(el('text', { class: 'mark-label', x: plot.x1 - 4, y: y(floor) - 6, 'text-anchor': 'end' }, 'expected floor (no-change genes)'));
+  document.getElementById('phist').replaceChildren(svg);
+}
+
+rerun();
+</script>
+</body>
+</html>

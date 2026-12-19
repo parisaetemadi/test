@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — interactive science, health and finance experiments</title>
+<meta name="description" content="Thirteen hands-on browser labs: epidemics, neurons, diagnostic tests, clinical trials, gene expression, options, Turing patterns and more. Real models, no sign-up.">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .hero .wrap-in { position: relative; z-index: 1; }
+  .card .thumb { position: relative; overflow: hidden; }
+  .card:hover .thumb svg { transform: scale(1.04); }
+  .card .thumb svg { transition: transform .5s cubic-bezier(.2,.7,.3,1); }
+  .card .group { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); }
+  .foot { margin: 56px 0 40px; font-size: 13px; color: var(--text-faint); border-top: 1px solid var(--line-soft); padding-top: 18px; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <canvas id="hero-art" aria-hidden="true"></canvas>
+  <div class="wrap wrap-in">
+    <div class="eyebrow">Interactive labs · runs in your browser</div>
+    <h1>Models you can touch.</h1>
+    <p class="lede">Thirteen small laboratories: outbreaks, neurons, diagnostic tests, clinical trials, gene expression, option payoffs and self-organising patterns. Each one runs a real model, shows its equations and sources, and lets you break it.</p>
+    <div class="meta" id="meta"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="filters" id="filters" aria-label="Filter labs by topic"></nav>
+  <section class="cards" id="cards"></section>
+  <p class="foot">Plain HTML and JavaScript, no tracking, no accounts, no network calls. Simulated numbers are labelled as simulated; nothing here is medical or investment advice.</p>
+</main>
+
+<script type="module">
+// - Renders one card per row of apps/registry.mjs, with a procedural SVG thumbnail per lab.
+// - Filter chips come from GROUPS; the hero canvas is a slow particle field (off under reduced motion).
+import { mountChrome, cssVar, rng } from './assets/lab.mjs';
+import { el, h } from './assets/viz.mjs';
+import { GROUPS, LABS } from './apps/registry.mjs';
+
+mountChrome('', './');
+
+const S = (i) => `var(--series-${i})`;
+const W = 300, H = 116;
+
+const ART = {
+  epidemic(g) {
+    const r = rng(3);
+    for (let i = 0; i < 90; i++) {
+      const x = r() * W, y = r() * H, d = Math.hypot(x - 150, y - 58);
+      const c = d < 30 ? 3 : d < 52 ? 2 : d < 70 && r() < 0.6 ? 4 : 1;
+      g.append(el('circle', { cx: x, cy: y, r: 3.2, fill: S(c) }));
+    }
+  },
+  neuron(g) {
+    let d = 'M0 80';
+    for (let x = 0; x <= W; x += 2) {
+      const ph = (x % 75) / 75;
+      const y = ph > 0.3 && ph < 0.36 ? 18 : ph >= 0.36 && ph < 0.45 ? 92 : 80 - 6 * ph;
+      d += ` L${x} ${y}`;
+    }
+    g.append(el('path', { d, fill: 'none', stroke: S(1), 'stroke-width': 2 }));
+  },
+  bayes(g) {
+    for (let i = 0; i < 140; i++) {
+      const col = i % 20, row = Math.floor(i / 20);
+      const c = i < 3 ? 3 : i < 11 ? 2 : 0;
+      g.append(el('rect', { x: 22 + col * 13, y: 16 + row * 12, width: 9, height: 9, rx: 2, fill: c ? S(c) : 'var(--surface-3)' }));
+    }
+  },
+  survival(g) {
+    for (const [c, k] of [[1, 0.012], [2, 0.006]]) {
+      let d = 'M10 14', y = 14;
+      for (let x = 10; x < 290; x += 14) { y = 14 + (1 - Math.exp(-k * (x - 10))) * 90; d += ` H${x + 14} V${y}`; }
+      g.append(el('path', { d, fill: 'none', stroke: S(c), 'stroke-width': 2 }));
+    }
+  },
+  power(g) {
+    for (const [c, m] of [[4, 110], [1, 175]]) {
+      let d = '';
+      for (let x = 0; x <= W; x += 3) d += (d ? ' L' : 'M') + x + ' ' + (104 - 80 * Math.exp(-((x - m) ** 2) / 900));
+      g.append(el('path', { d, fill: 'none', stroke: S(c), 'stroke-width': 2 }));
+    }
+  },
+  deident(g) {
+    const r = rng(8);
+    for (let row = 0; row < 6; row++) {
+      let x = 14;
+      while (x < 280) {
+        const w = 14 + r() * 36, hi = r() < 0.22;
+        g.append(el('rect', { x, y: 12 + row * 16, width: w, height: 8, rx: 3, fill: hi ? S(1 + Math.floor(r() * 4)) : 'var(--surface-3)' }));
+        x += w + 6;
+      }
+    }
+  },
+  circadian(g) {
+    let d = '';
+    for (let x = 0; x <= W; x += 3) d += (d ? ' L' : 'M') + x + ' ' + (100 - 80 * Math.max(0, Math.sin(((x - 40) / 220) * Math.PI)));
+    g.append(el('path', { d: d + ` L${W} ${H} L0 ${H}Z`, fill: S(2), opacity: 0.25 }));
+    g.append(el('path', { d, fill: 'none', stroke: S(2), 'stroke-width': 2 }));
+  },
+  sequence(g) {
+    const r = rng(5);
+    for (let f = 0; f < 6; f++) {
+      g.append(el('line', { x1: 10, x2: 290, y1: 14 + f * 17, y2: 14 + f * 17, stroke: 'var(--line)', 'stroke-width': 1 }));
+      if (r() < 0.7) { const x = 10 + r() * 180; g.append(el('rect', { x, y: 9 + f * 17, width: 30 + r() * 80, height: 10, rx: 3, fill: S(f < 3 ? 1 : 5) })); }
+    }
+  },
+  volcano(g) {
+    const r = rng(11);
+    for (let i = 0; i < 130; i++) {
+      const lfc = (r() - 0.5) * 2 * (r() < 0.15 ? 3 : 1), y = 108 - Math.min(96, Math.abs(lfc) * 32 * (0.4 + r()));
+      const sig = y < 60 && Math.abs(lfc) > 0.8;
+      g.append(el('circle', { cx: 150 + lfc * 45, cy: y, r: 2.4, fill: sig ? (lfc > 0 ? 'var(--critical)' : S(1)) : 'var(--text-faint)', opacity: sig ? 1 : 0.35 }));
+    }
+  },
+  options(g) {
+    g.append(el('line', { x1: 0, x2: W, y1: 70, y2: 70, stroke: 'var(--line)' }));
+    g.append(el('path', { d: 'M0 96 L110 96 L190 16 L300 16', fill: 'none', stroke: S(1), 'stroke-width': 2 }));
+    let d = '';
+    for (let x = 0; x <= W; x += 3) d += (d ? ' L' : 'M') + x + ' ' + (96 - 80 / (1 + Math.exp(-(x - 150) / 26)));
+    g.append(el('path', { d, fill: 'none', stroke: S(2), 'stroke-width': 2, 'stroke-dasharray': '4 3' }));
+  },
+  montecarlo(g) {
+    const r = rng(21);
+    for (let p = 0; p < 26; p++) {
+      let y = 100, d = 'M0 100';
+      for (let x = 6; x <= W; x += 6) { y -= 0.9 + (r() - 0.5) * 7; d += ` L${x} ${Math.max(4, y)}`; }
+      g.append(el('path', { d, fill: 'none', stroke: S(1), 'stroke-width': 1, opacity: 0.35 }));
+    }
+  },
+  turing(g) {
+    const r = rng(2);
+    for (let i = 0; i < 70; i++) {
+      const x = r() * W, y = r() * H, a = r() * Math.PI;
+      g.append(el('path', { d: `M${x} ${y} q ${12 * Math.cos(a)} ${12 * Math.sin(a)} ${24 * Math.cos(a + 0.6)} ${24 * Math.sin(a + 0.6)}`, fill: 'none', stroke: S(5), 'stroke-width': 5, 'stroke-linecap': 'round', opacity: 0.85 }));
+    }
+  },
+  conjugate(g) {
+    const words = [['je', 'prend', 's'], ['nous', 'pren', 'ons'], ['ils', 'prenn', 'ent']];
+    words.forEach(([p, s, e], i) => {
+      const t = el('text', { x: 24, y: 38 + i * 27, 'font-size': 20, 'font-weight': 600, fill: 'var(--text-primary)' });
+      t.append(el('tspan', { fill: 'var(--text-faint)', 'font-weight': 400 }, [p + ' ']), el('tspan', {}, [s]), el('tspan', { fill: S(1) }, [e]));
+      g.append(t);
+    });
+  },
+};
+
+$meta();
+function $meta() {
+  const m = document.getElementById('meta');
+  const n = (k, v) => h('span', {}, [h('b', { text: v }), ' ' + k]);
+  m.append(n('labs', String(LABS.length)), n('topics', String(GROUPS.length - 1)), n('sign-ups', '0'));
+}
+
+const cards = document.getElementById('cards');
+const nodes = LABS.map((lab) => {
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': 'true' });
+  const g = el('g');
+  svg.append(g);
+  ART[lab.art]?.(g);
+  const a = h('a', { class: 'card reveal', href: `apps/${lab.slug}/`, 'data-group': lab.group }, [
+    h('div', { class: 'thumb' }, [svg]),
+    h('div', { class: 'body' }, [
+      h('span', { class: 'group', text: lab.group }),
+      h('h3', { text: lab.title }),
+      h('p', { text: lab.blurb }),
+      h('div', { class: 'tags' }, lab.tags.map((t) => h('span', { text: t }))),
+    ]),
+  ]);
+  cards.append(a);
+  return a;
+});
+
+const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -40px' });
+nodes.forEach((n, i) => { n.style.transitionDelay = (i % 3) * 60 + 'ms'; io.observe(n); });
+
+const filters = document.getElementById('filters');
+let active = 'All';
+const chips = GROUPS.map((g) => {
+  const count = g === 'All' ? LABS.length : LABS.filter((l) => l.group === g).length;
+  const b = h('button', { class: 'chip', text: `${g} · ${count}`, 'aria-pressed': String(g === active) });
+  b.onclick = () => {
+    active = g;
+    chips.forEach((c, i) => c.setAttribute('aria-pressed', String(GROUPS[i] === g)));
+    nodes.forEach((n) => { n.hidden = g !== 'All' && n.dataset.group !== g; });
+  };
+  filters.append(b);
+  return b;
+});
+
+// Hero: drifting points linked when close — a quiet nod to networks and contact tracing.
+const cv = document.getElementById('hero-art');
+const ctx = cv.getContext('2d');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pr = rng(7);
+const pts = Array.from({ length: 70 }, () => ({ x: pr(), y: pr(), vx: (pr() - 0.5) * 0.0006, vy: (pr() - 0.5) * 0.0006, c: 1 + Math.floor(pr() * 3) }));
+function frame() {
+  const w = cv.clientWidth, hh = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, hh);
+  const cols = [1, 2, 3].map((i) => cssVar('--series-' + i));
+  ctx.strokeStyle = cssVar('--line');
+  for (const p of pts) {
+    p.x = (p.x + p.vx + 1) % 1; p.y = (p.y + p.vy + 1) % 1;
+  }
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+    const a = pts[i], b = pts[j], dx = (a.x - b.x) * w, dy = (a.y - b.y) * hh, d = Math.hypot(dx, dy);
+    if (d < 120) { ctx.globalAlpha = 1 - d / 120; ctx.beginPath(); ctx.moveTo(a.x * w, a.y * hh); ctx.lineTo(b.x * w, b.y * hh); ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+  for (const p of pts) { ctx.fillStyle = cols[p.c - 1]; ctx.beginPath(); ctx.arc(p.x * w, p.y * hh, 2.6, 0, 7); ctx.fill(); }
+  if (!still) requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

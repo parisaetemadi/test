@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequence Lab — ORF finder, translation and GC content</title>
+<meta name="description" content="Paste DNA and get open reading frames in six frames, the translated protein, GC content along the strand and a codon-usage map.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  textarea#seq { min-height: 120px; }
+  .prot { font-family: var(--mono); font-size: 12.5px; line-height: 1.8; word-break: break-all; background: var(--surface-2);
+          border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 10px 12px; max-height: 190px; overflow: auto; }
+  .prot span.h { color: var(--series-1); } .prot span.p { color: var(--text-secondary); }
+  .prot span.pos { color: var(--series-3); } .prot span.neg { color: var(--series-2); } .prot span.s { color: var(--series-8); font-weight: 700; }
+  .orf-track rect.orf { cursor: pointer; }
+  .codon-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; font-family: var(--mono); font-size: 11px; }
+  .codon-grid div { padding: 4px 6px; border-radius: 4px; display:flex; justify-content: space-between; gap: 6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Biotech · bioinformatics</div>
+    <h1>Sequence Lab</h1>
+    <p class="lede">Paste a DNA sequence (or FASTA) and read it six ways at once: every open reading frame, the protein it would make, and where the GC-rich stretches are.</p>
+  </header>
+
+  <div class="panel">
+    <div class="split" style="grid-template-columns: minmax(0,1fr) 260px">
+      <div>
+        <textarea id="seq" spellcheck="false" aria-label="DNA sequence"></textarea>
+        <p class="note" style="margin-top:8px">The starting sequence is <strong>synthetic</strong> — random DNA with a few reading frames planted in it, not from any organism.</p>
+      </div>
+      <div>
+        <div id="ctrl"></div>
+        <div class="btn-row"><button class="btn" id="gen">↻ New synthetic sequence</button><button class="btn" id="rc">⇄ Reverse complement</button></div>
+      </div>
+    </div>
+    <div id="stats" style="margin-top:14px"></div>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <header><h2>Six-frame ORF map</h2><span class="hint">click a reading frame to open it</span></header>
+    <div id="map"></div>
+    <header style="margin-top:8px"><h2 style="font-size:13px;color:var(--text-secondary)">GC content along the sequence</h2></header>
+    <div id="gc"></div>
+  </div>
+
+  <div class="grid cols-2" style="margin-top:18px">
+    <div class="panel">
+      <header><h2 id="orf-title">Selected ORF</h2></header>
+      <div id="orf-stats"></div>
+      <div class="prot" id="prot" style="margin-top:12px"></div>
+      <div class="legend" style="margin-top:10px">
+        <span><i style="background:var(--series-1)"></i>hydrophobic</span><span><i style="background:var(--text-secondary)"></i>polar</span>
+        <span><i style="background:var(--series-3)"></i>+ charged</span><span><i style="background:var(--series-2)"></i>− charged</span>
+      </div>
+      <header style="margin-top:16px"><h2 style="font-size:13px;color:var(--text-secondary)">Hydropathy (Kyte–Doolittle, window 9)</h2></header>
+      <div id="hydro"></div>
+    </div>
+    <div class="panel">
+      <header><h2>Codon usage in this ORF</h2><span class="hint">darker = used more</span></header>
+      <div class="codon-grid" id="codons"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <header><h2>Notes</h2></header>
+    <p class="note" style="margin-top:0">Standard genetic code (NCBI table 1). An ORF here is ATG → first in-frame stop; real genes can start at other codons and contain introns, so this is a first look, not a gene prediction. Molecular weight uses average residue masses; pI uses ProtParam-style pKa values (Bjellqvist et al., 1993). Everything runs in your browser.</p>
+  </div>
+</main>
+<footer class="foot">Lab · Sequence Lab · six-frame translation, ORF finding, GC skew.</footer>
+
+<script type="module">
+import { mountChrome, slider, stats, rng } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, linePath, areaPath, el, h, tooltip, hoverIndex, onResize, pct, fmt } from '../../assets/viz.mjs';
+import { clean, revcomp, orfs, gcWindows, gc, codonUsage, translate, CODE, AA_NAMES, hydropathy, gravy, molWeight, pI } from './sequence.mjs';
+
+mountChrome('Sequence Lab');
+
+function synthetic(seed) {
+  const r = rng(seed);
+  const base = () => 'ACGT'[Math.floor(r() * 4)];
+  const codonNoStop = () => { let c; do c = base() + base() + base(); while (CODE[c] === '*'); return c; };
+  const orf = (aa) => 'ATG' + Array.from({ length: aa }, codonNoStop).join('') + 'TAA';
+  let s = '';
+  const filler = (n) => { let o = ''; for (let i = 0; i < n; i++) o += base(); return o; };
+  s += filler(180) + orf(240) + filler(260);
+  s += revcomp(orf(150)) + filler(200) + orf(90) + filler(170);
+  return s;
+}
+
+let seed = 42;
+const ta = document.getElementById('seq');
+const fasta = (s) => '>synthetic_' + seed + '\n' + s.match(/.{1,70}/g).join('\n');
+ta.value = fasta(synthetic(seed));
+const minAa = slider(document.getElementById('ctrl'), { label: 'Minimum ORF length (amino acids)', min: 20, max: 300, step: 5, value: 60, onInput: () => update() });
+const st = stats(document.getElementById('stats'), [
+  { key: 'len', label: 'Length', unit: 'bp' }, { key: 'gc', label: 'GC content' }, { key: 'orfs', label: 'ORFs found' }, { key: 'longest', label: 'Longest ORF', unit: 'aa' },
+]);
+const ost = stats(document.getElementById('orf-stats'), [
+  { key: 'len', label: 'Length', unit: 'aa' }, { key: 'mw', label: 'Mol. weight', unit: 'kDa' }, { key: 'pi', label: 'pI' }, { key: 'gravy', label: 'GRAVY' },
+]);
+
+let seq = '', found = [], sel = 0;
+const W = {};
+const tip = tooltip();
+for (const id of ['map', 'gc', 'hydro']) onResize(document.getElementById(id), (w) => { W[id] = w; draw(); });
+ta.addEventListener('input', () => update());
+document.getElementById('gen').addEventListener('click', () => { seed++; ta.value = fasta(synthetic(seed)); update(); });
+document.getElementById('rc').addEventListener('click', () => { const s = clean(ta.value); ta.value = '>reverse_complement\n' + (revcomp(s).match(/.{1,70}/g) || []).join('\n'); update(); });
+
+function update() {
+  seq = clean(ta.value);
+  found = seq.length ? orfs(seq, minAa()) : [];
+  sel = 0;
+  st.set('len', seq.length.toLocaleString());
+  st.set('gc', pct(gc(seq).gc, 1));
+  st.set('orfs', String(found.length));
+  st.set('longest', found.length ? String(found[0].length) : '—');
+  draw();
+}
+
+const FRAMES = [[1, 1], [1, 2], [1, 3], [-1, 1], [-1, 2], [-1, 3]];
+function draw() {
+  if (!seq) return;
+  drawMap(); drawGC(); drawORF();
+}
+
+function drawMap() {
+  const w = W.map || 900, rowH = 26;
+  const { svg, plot } = newChart(w, FRAMES.length * rowH + 40, { t: 6, r: 14, b: 30, l: 40 });
+  const x = scaleLinear(0, seq.length, plot.x0, plot.x1);
+  drawAxes(svg, plot, x, scaleLinear(0, 1, plot.y1, plot.y0), { yTicks: [], xTitle: 'position (bp)' });
+  FRAMES.forEach(([strand, frame], r) => {
+    const y = plot.y0 + r * rowH + (strand < 0 ? 6 : 0);
+    svg.append(el('text', { class: 'tick', x: plot.x0 - 8, y: y + 15, 'text-anchor': 'end' }, (strand > 0 ? '+' : '−') + frame));
+    svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y + 11, y2: y + 11, stroke: 'var(--line-soft)' }));
+    found.forEach((o, i) => {
+      if (o.strand !== strand || o.frame !== frame) return;
+      const a = x(o.start), b = x(o.end), hgt = 14, tipX = strand > 0 ? b : a;
+      const body = strand > 0 ? `M${a} ${y + 4}H${b - 6}L${b} ${y + 11}L${b - 6} ${y + 18}H${a}Z` : `M${b} ${y + 4}H${a + 6}L${a} ${y + 11}L${a + 6} ${y + 18}H${b}Z`;
+      const p = el('path', { d: body, fill: i === sel ? 'var(--series-1)' : 'var(--series-1)', opacity: i === sel ? 1 : 0.45, class: 'orf', style: 'cursor:pointer' });
+      p.addEventListener('click', () => { sel = i; draw(); });
+      p.addEventListener('pointermove', (ev) => tip.show(ev.clientX, ev.clientY - 10, `ORF ${(strand > 0 ? '+' : '−') + frame}`, [
+        { label: 'Position', value: `${o.start + 1}–${o.end}` }, { label: 'Length', value: `${o.length} aa` },
+      ]));
+      p.addEventListener('pointerleave', () => tip.hide());
+      svg.append(p);
+    });
+  });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: plot.y0 + 3 * rowH + 2, y2: plot.y0 + 3 * rowH + 2, stroke: 'var(--line)', 'stroke-dasharray': '2 3' }));
+  document.getElementById('map').replaceChildren(svg);
+}
+
+function drawGC() {
+  const w = W.gc || 900;
+  const { svg, plot } = newChart(w, 110, { t: 8, r: 14, b: 22, l: 40 });
+  const win = Math.max(20, Math.round(seq.length / 60)), step = Math.max(5, Math.round(win / 4));
+  const data = gcWindows(seq, win, step);
+  const x = scaleLinear(0, seq.length, plot.x0, plot.x1), y = scaleLinear(0.2, 0.8, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [0.3, 0.5, 0.7], yFmt: (v) => Math.round(v * 100) + '%' });
+  const pts = data.map((d) => [x(d.pos), y(Math.min(0.8, Math.max(0.2, d.gc)))]);
+  svg.append(el('path', { d: areaPath(pts, plot.y1), fill: 'var(--series-3)', opacity: 0.15 }));
+  svg.append(el('path', { class: 'series', d: linePath(pts), stroke: 'var(--series-3)' }));
+  hoverIndex(svg, plot, scaleLinear(0, data.length - 1, pts[0][0], pts.at(-1)[0]), data.length, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY - 8, `around ${Math.round(data[i].pos)} bp`, [{ label: 'GC', value: pct(data[i].gc, 1), color: 'var(--series-3)' }, { label: 'GC skew', value: data[i].skew.toFixed(2) }]);
+  });
+  document.getElementById('gc').replaceChildren(svg);
+}
+
+const HYD = new Set('AVILMFWC'), POS = new Set('KRH'), NEG = new Set('DE');
+function drawORF() {
+  const o = found[sel];
+  const prot = document.getElementById('prot');
+  if (!o) {
+    document.getElementById('orf-title').textContent = 'No ORF at this length — lower the minimum';
+    prot.textContent = ''; document.getElementById('hydro').replaceChildren(); document.getElementById('codons').replaceChildren();
+    return;
+  }
+  document.getElementById('orf-title').textContent = `ORF ${o.strand > 0 ? '+' : '−'}${o.frame} · bp ${o.start + 1}–${o.end}`;
+  ost.set('len', String(o.length));
+  ost.set('mw', (molWeight(o.protein) / 1000).toFixed(1));
+  ost.set('pi', pI(o.protein).toFixed(2));
+  ost.set('gravy', gravy(o.protein).toFixed(2));
+  prot.replaceChildren(...[...o.protein + '*'].map((a) => h('span', { class: a === '*' ? 's' : HYD.has(a) ? 'h' : POS.has(a) ? 'pos' : NEG.has(a) ? 'neg' : 'p', title: AA_NAMES[a] || a, text: a })));
+
+  const hy = hydropathy(o.protein, 9);
+  const w = W.hydro || 400;
+  const { svg, plot } = newChart(w, 150, { t: 8, r: 12, b: 26, l: 34 });
+  const x = scaleLinear(0, o.protein.length, plot.x0, plot.x1), y = scaleLinear(-4.5, 4.5, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [-4, 0, 4] });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(0), y2: y(0), stroke: 'var(--line)' }));
+  if (hy.length) {
+    svg.append(el('path', { d: areaPath(hy.map((d) => [x(d.pos), y(Math.max(0, d.v))]), y(0)), fill: 'var(--series-1)', opacity: 0.25 }));
+    svg.append(el('path', { class: 'series', d: linePath(hy.map((d) => [x(d.pos), y(d.v)])), stroke: 'var(--series-1)' }));
+  }
+  document.getElementById('hydro').replaceChildren(svg);
+
+  const cds = o.strand > 0 ? seq.slice(o.start, o.end) : revcomp(seq.slice(o.start, o.end));
+  const use = codonUsage(cds);
+  const max = Math.max(1, ...Object.values(use));
+  const B = 'TCAG', grid = document.getElementById('codons');
+  grid.replaceChildren();
+  for (let a = 0; a < 4; a++) for (let c = 0; c < 4; c++) for (let b = 0; b < 4; b++) {
+    const codon = B[a] + B[b] + B[c], n = use[codon], t = n / max;
+    const bg = `color-mix(in srgb, var(--seq-500) ${Math.round(t * 85)}%, var(--surface-2))`;
+    grid.append(h('div', { style: `background:${bg};color:${t > 0.55 ? '#fff' : 'var(--text-secondary)'}`, title: `${codon} → ${AA_NAMES[CODE[codon]]}: ${n}` }, [
+      h('span', { text: `${codon} ${CODE[codon]}` }), h('b', { text: String(n), style: 'font-weight:500' }),
+    ]));
+  }
+}
+
+update();
+</script>
+</body>
+</html>

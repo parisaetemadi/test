@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neuron Lab — Hodgkin–Huxley action potential, live</title>
+<meta name="description" content="Inject current into a Hodgkin–Huxley neuron, block sodium or potassium channels, and watch the action potential and its gates respond.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .membrane { width: 100%; height: 190px; display: block; }
+  .membrane .lipid { fill: var(--surface-3); }
+  .membrane .head { fill: var(--text-faint); }
+  .membrane .lbl { fill: var(--text-secondary); font-size: 11px; font-family: var(--sans); }
+  .membrane .big { fill: var(--text-primary); font-size: 13px; font-family: var(--mono); }
+  .stim-strip { margin-top: 2px; }
+  .proto-row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Brain · biophysics</div>
+    <h1>Neuron Lab</h1>
+    <p class="lede">The 1952 Hodgkin–Huxley model, solved live in your browser. Inject current, drug the channels, and see why a neuron fires all-or-nothing.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side">
+      <header><h2>Stimulus</h2></header>
+      <div class="proto-row" id="proto"></div>
+      <div id="c-stim"></div>
+      <header style="margin-top:18px"><h2>Channels &amp; drugs</h2></header>
+      <div id="c-drug"></div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn" data-preset="threshold">Just below threshold</button>
+        <button class="btn" data-preset="refractory">Refractory period</button>
+        <button class="btn" data-preset="repetitive">Repetitive firing</button>
+        <button class="btn" data-preset="ttx">Add TTX</button>
+      </div>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <header><h2>Membrane potential</h2><span class="hint">hover to scrub through time</span></header>
+        <div id="scope"></div>
+        <div id="stim" class="stim-strip"></div>
+        <div id="stats" style="margin-top:14px"></div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>The channels at this moment</h2></header>
+          <svg class="membrane" id="membrane" viewBox="0 0 420 190" role="img" aria-label="Sodium and potassium channel open probability"></svg>
+        </div>
+        <div class="panel">
+          <header><h2>Gates</h2><span class="hint">probability open</span></header>
+          <div id="gates"></div>
+          <div class="legend" id="gate-legend"></div>
+        </div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>Ionic currents</h2><span class="hint">µA/cm² · inward is negative</span></header>
+          <div id="currents"></div>
+          <div class="legend" id="cur-legend"></div>
+        </div>
+        <div class="panel">
+          <header><h2>f–I curve</h2><span class="hint">steady firing rate vs. constant current</span></header>
+          <div id="fi"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>The model</h2></header>
+        <div class="eq">C·dV/dt = I_stim − ḡNa·m³h·(V − E_Na) − ḡK·n⁴·(V − E_K) − ḡL·(V − E_L)
+dx/dt = φ·[αx(V)·(1 − x) − βx(V)·x]    for x ∈ {m, h, n}     φ = 3^((T − 6.3)/10)
+ḡNa = 120  ḡK = 36  ḡL = 0.3 mS/cm²   E_Na = +50  E_K = −77  E_L = −54.4 mV   C = 1 µF/cm²</div>
+        <p class="note"><strong>Reading it.</strong> <em>m</em> opens sodium fast, <em>h</em> closes it slowly, <em>n</em> opens potassium slowly. A spike is the race between them: sodium wins first (upstroke), then <em>h</em> shuts and <em>n</em> opens (downstroke, overshoot). Source: Hodgkin &amp; Huxley, <em>J Physiol</em> 117:500–544 (1952). Integrated with 4th-order Runge–Kutta, dt = 0.01 ms.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Neuron Lab · Hodgkin–Huxley (1952) squid giant axon.</footer>
+
+<script type="module">
+import { mountChrome, slider, segmented, stats } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, linePath, areaPath, el, h, tooltip, hoverIndex, onResize, fmt } from '../../assets/viz.mjs';
+import { simulate, protocols, spikeTimes, fiCurve, threshold } from './neuron.mjs';
+
+mountChrome('Neuron Lab');
+
+const DUR = 60;
+let proto = 'pulse';
+const protoSeg = segmented(document.getElementById('proto'),
+  [['pulse', 'Pulse'], ['pair', 'Two pulses'], ['train', 'Train'], ['step', 'Step'], ['ramp', 'Ramp']], 'pulse',
+  (v) => { proto = v; showCtrls(); run(); });
+
+const cs = document.getElementById('c-stim');
+const cd = document.getElementById('c-drug');
+const amp = slider(cs, { label: 'Amplitude (µA/cm²)', min: 0, max: 60, step: 0.5, value: 15, fmt: (v) => v.toFixed(1), onInput: () => run() });
+const width = slider(cs, { label: 'Pulse width (ms)', min: 0.2, max: 10, step: 0.1, value: 1, fmt: (v) => v.toFixed(1), onInput: () => run() });
+const gap = slider(cs, { label: 'Gap between pulses (ms)', min: 2, max: 30, step: 0.5, value: 12, fmt: (v) => v.toFixed(1), onInput: () => run() });
+const period = slider(cs, { label: 'Train period (ms)', min: 3, max: 30, step: 0.5, value: 8, fmt: (v) => v.toFixed(1), onInput: () => run() });
+const ttx = slider(cd, { label: 'TTX — sodium channels blocked', min: 0, max: 1, step: 0.01, value: 0, fmt: (v) => Math.round(v * 100) + '%', onInput: () => run(true) });
+const tea = slider(cd, { label: 'TEA — potassium channels blocked', min: 0, max: 1, step: 0.01, value: 0, fmt: (v) => Math.round(v * 100) + '%', onInput: () => run(true) });
+const temp = slider(cd, { label: 'Temperature (°C)', min: 0, max: 30, step: 0.1, value: 6.3, fmt: (v) => v.toFixed(1), sub: 'Squid axon was measured at 6.3 °C; warmer = faster gates', onInput: () => run(true) });
+
+function showCtrls() {
+  const vis = { pulse: [width], pair: [width, gap], train: [width, period], step: [], ramp: [] }[proto];
+  for (const s of [width, gap, period]) s.input.closest('.ctrl').style.display = vis.includes(s) ? '' : 'none';
+}
+showCtrls();
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'spikes', label: 'Spikes' },
+  { key: 'peak', label: 'Peak', unit: 'mV' },
+  { key: 'rate', label: 'Rate', unit: 'Hz' },
+  { key: 'thr', label: '1-ms threshold', unit: 'µA/cm²' },
+]);
+
+const params = () => ({ gNa: 120 * (1 - ttx()), gK: 36 * (1 - tea()), temp: temp() });
+const stimFn = () => {
+  const a = amp();
+  if (proto === 'pulse') return protocols.pulse({ amp: a, width: width() });
+  if (proto === 'pair') return protocols.pair({ amp: a, width: width(), gap: gap() });
+  if (proto === 'train') return protocols.train({ amp: a, width: width(), period: period() });
+  if (proto === 'step') return protocols.step({ amp: a });
+  return protocols.ramp({ amp: a, duration: DUR });
+};
+
+let sim = null, scrub = null, sweep = 1, sweepStart = 0;
+const tip = tooltip();
+const W = {};
+for (const id of ['scope', 'stim', 'gates', 'currents', 'fi']) onResize(document.getElementById(id), (w) => { W[id] = w; draw(); });
+
+let fiTimer = 0, fiData = null, thr = null;
+function run(paramsChanged = false) {
+  sim = simulate({ ...params(), duration: DUR, dt: 0.01, every: 5, stim: stimFn() });
+  const sp = spikeTimes(sim.t, sim.V);
+  st.set('spikes', String(sp.length));
+  st.set('peak', Math.max(...sim.V).toFixed(1));
+  st.set('rate', sp.length > 1 ? (1000 / ((sp.at(-1) - sp[0]) / (sp.length - 1))).toFixed(0) : '—');
+  sweepStart = performance.now(); sweep = 0;
+  if (paramsChanged || !fiData) {
+    clearTimeout(fiTimer);
+    fiTimer = setTimeout(() => {
+      fiData = fiCurve(params(), 40, 2);
+      thr = threshold(1, params());
+      st.set('thr', Number.isFinite(thr) ? thr.toFixed(1) : 'none');
+      draw();
+    }, 120);
+  }
+  animate();
+}
+
+function animate() {
+  sweep = Math.min(1, (performance.now() - sweepStart) / 900);
+  draw();
+  if (sweep < 1) requestAnimationFrame(animate);
+}
+
+function draw() {
+  if (!sim) return;
+  const n = Math.max(2, Math.round(sim.t.length * sweep));
+  const idx = scrub ?? n - 1;
+  drawScope(n); drawStim(); drawGates(n); drawCurrents(n); drawFI(); drawMembrane(idx);
+}
+
+function drawScope(n) {
+  const w = W.scope || 700;
+  const { svg, plot } = newChart(w, 280, { t: 12, r: 16, b: 30, l: 44 });
+  const x = scaleLinear(0, DUR, plot.x0, plot.x1);
+  const y = scaleLinear(-90, 60, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [-80, -60, -40, -20, 0, 20, 40], xTitle: 'time (ms)', yFmt: (v) => v });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(-65), y2: y(-65), stroke: 'var(--text-faint)', 'stroke-dasharray': '2 4' }));
+  svg.append(el('text', { class: 'tick', x: plot.x1 - 2, y: y(-65) - 5, 'text-anchor': 'end' }, 'rest −65'));
+  const pts = []; for (let i = 0; i < n; i++) pts.push([x(sim.t[i]), y(sim.V[i])]);
+  svg.append(el('path', { class: 'series', d: linePath(pts), stroke: 'var(--series-1)', 'stroke-width': 2.2 }));
+  if (sweep < 1) svg.append(el('circle', { cx: pts.at(-1)[0], cy: pts.at(-1)[1], r: 4, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  if (scrub != null) svg.append(el('circle', { cx: x(sim.t[scrub]), cy: y(sim.V[scrub]), r: 4.5, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  hoverIndex(svg, plot, x, sim.t.length, (i, ev) => {
+    scrub = i;
+    if (i == null) { tip.hide(); draw(); return; }
+    tip.show(ev.clientX, ev.clientY - 10, `t = ${sim.t[i].toFixed(2)} ms`, [
+      { label: 'V', value: sim.V[i].toFixed(1) + ' mV', color: 'var(--series-1)' },
+      { label: 'I_stim', value: sim.I[i].toFixed(1) },
+      { label: 'Na open', value: (sim.m[i] ** 3 * sim.h[i] * 100).toFixed(1) + '%' },
+      { label: 'K open', value: (sim.n[i] ** 4 * 100).toFixed(1) + '%' },
+    ]);
+    drawMembrane(i); drawGates(sim.t.length); drawCurrents(sim.t.length);
+  });
+  document.getElementById('scope').replaceChildren(svg);
+}
+
+function drawStim() {
+  const w = W.stim || 700;
+  const { svg, plot } = newChart(w, 54, { t: 6, r: 16, b: 6, l: 44 });
+  const x = scaleLinear(0, DUR, plot.x0, plot.x1);
+  const top = Math.max(1, ...sim.I);
+  const y = scaleLinear(0, top, plot.y1, plot.y0);
+  const pts = sim.t.map((t, i) => [x(t), y(sim.I[i])]);
+  svg.append(el('path', { d: areaPath(pts, plot.y1), fill: 'var(--series-4)', opacity: 0.22 }));
+  svg.append(el('path', { class: 'series', d: linePath(pts), stroke: 'var(--series-4)', 'stroke-width': 1.5 }));
+  svg.append(el('text', { class: 'tick', x: plot.x0 - 7, y: plot.y0 + 10, 'text-anchor': 'end' }, 'I_stim'));
+  document.getElementById('stim').replaceChildren(svg);
+}
+
+function drawGates(n) {
+  const w = W.gates || 400;
+  const { svg, plot } = newChart(w, 200, { t: 10, r: 14, b: 30, l: 40 });
+  const x = scaleLinear(0, DUR, plot.x0, plot.x1);
+  const y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { yTicks: [0, 0.5, 1], xTitle: 'time (ms)' });
+  [['m', 1], ['h', 2], ['n', 3]].forEach(([k, s]) => {
+    const pts = []; for (let i = 0; i < n; i++) pts.push([x(sim.t[i]), y(sim[k][i])]);
+    svg.append(el('path', { class: 'series', d: linePath(pts), stroke: `var(--series-${s})` }));
+  });
+  if (scrub != null) svg.append(el('line', { class: 'axis-line', x1: x(sim.t[scrub]), x2: x(sim.t[scrub]), y1: plot.y0, y2: plot.y1, opacity: .6 }));
+  document.getElementById('gates').replaceChildren(svg);
+}
+document.getElementById('gate-legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'm · Na activation']),
+  h('span', {}, [h('i', { style: 'background:var(--series-2)' }), 'h · Na inactivation']),
+  h('span', {}, [h('i', { style: 'background:var(--series-3)' }), 'n · K activation']),
+);
+
+function drawCurrents(n) {
+  const w = W.currents || 400;
+  const { svg, plot } = newChart(w, 200, { t: 10, r: 14, b: 30, l: 44 });
+  const x = scaleLinear(0, DUR, plot.x0, plot.x1);
+  const lo = Math.min(-50, ...sim.INa), hi = Math.max(50, ...sim.IK);
+  const y = scaleLinear(lo, hi, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTitle: 'time (ms)' });
+  svg.append(el('line', { x1: plot.x0, x2: plot.x1, y1: y(0), y2: y(0), stroke: 'var(--line)' }));
+  [['INa', 1], ['IK', 2]].forEach(([k, s]) => {
+    const pts = []; for (let i = 0; i < n; i++) pts.push([x(sim.t[i]), y(sim[k][i])]);
+    svg.append(el('path', { class: 'series', d: linePath(pts), stroke: `var(--series-${s})` }));
+  });
+  if (scrub != null) svg.append(el('line', { class: 'axis-line', x1: x(sim.t[scrub]), x2: x(sim.t[scrub]), y1: plot.y0, y2: plot.y1, opacity: .6 }));
+  document.getElementById('currents').replaceChildren(svg);
+}
+document.getElementById('cur-legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'Sodium (I_Na)']),
+  h('span', {}, [h('i', { style: 'background:var(--series-2)' }), 'Potassium (I_K)']),
+);
+
+function drawFI() {
+  const box = document.getElementById('fi');
+  if (!fiData) { box.textContent = 'computing…'; return; }
+  const w = W.fi || 400;
+  const { svg, plot } = newChart(w, 200, { t: 10, r: 14, b: 30, l: 40 });
+  const x = scaleLinear(0, 40, plot.x0, plot.x1);
+  const top = Math.max(100, ...fiData.map((d) => d[1]));
+  const y = scaleLinear(0, Math.ceil(top / 50) * 50, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTitle: 'constant current (µA/cm²)' });
+  svg.append(el('path', { class: 'series', d: linePath(fiData.map(([i, f]) => [x(i), y(f)])), stroke: 'var(--series-1)' }));
+  for (const [i, f] of fiData) svg.append(el('circle', { cx: x(i), cy: y(f), r: 3, fill: 'var(--series-1)' }));
+  if (proto === 'step') svg.append(el('line', { x1: x(amp()), x2: x(amp()), y1: plot.y0, y2: plot.y1, stroke: 'var(--series-4)', 'stroke-dasharray': '3 3' }));
+  const first = fiData.find((d) => d[1] > 0);
+  if (first) svg.append(el('text', { class: 'mark-label', x: x(first[0]) + 6, y: y(first[1]) + 16 }, `jumps to ${first[1].toFixed(0)} Hz`));
+  box.replaceChildren(svg);
+}
+
+function drawMembrane(i) {
+  const svg = document.getElementById('membrane');
+  const na = sim.m[i] ** 3 * sim.h[i], k = sim.n[i] ** 4, V = sim.V[i];
+  svg.replaceChildren();
+  const S = (t, a, kids) => svg.appendChild(el(t, a, kids));
+  S('text', { class: 'lbl', x: 10, y: 18 }, 'outside');
+  S('text', { class: 'lbl', x: 10, y: 182 }, 'inside');
+  S('rect', { class: 'lipid', x: 0, y: 70, width: 420, height: 50 });
+  for (let xx = 6; xx < 420; xx += 12) { S('circle', { class: 'head', cx: xx, cy: 70, r: 4 }); S('circle', { class: 'head', cx: xx, cy: 120, r: 4 }); }
+  const channel = (cx, open, color, name, ion, dir) => {
+    const g = 2 + open * 18;
+    S('rect', { x: cx - 26, y: 60, width: 22 - g / 2 + 4, height: 70, rx: 6, fill: color, opacity: .9 });
+    S('rect', { x: cx + 4 + g / 2 - 4, y: 60, width: 22 - g / 2 + 4, height: 70, rx: 6, fill: color, opacity: .9 });
+    S('text', { class: 'lbl', x: cx, y: 48, 'text-anchor': 'middle' }, name);
+    S('text', { class: 'big', x: cx, y: 152, 'text-anchor': 'middle' }, (open * 100).toFixed(1) + '% open');
+    const nIons = Math.round(open * 10);
+    for (let q = 0; q < nIons; q++) {
+      const yy = dir > 0 ? 30 + ((q * 13 + (i % 13) * 4) % 130) : 160 - ((q * 13 + (i % 13) * 4) % 130);
+      S('circle', { cx: cx + ((q % 3) - 1) * 3, cy: yy, r: 3, fill: color, opacity: .8 });
+    }
+    S('text', { class: 'lbl', x: cx + 34, y: 98, 'text-anchor': 'start' }, ion);
+  };
+  channel(120, na, 'var(--series-1)', 'Na⁺ channel', 'Na⁺ in', 1);
+  channel(300, k, 'var(--series-2)', 'K⁺ channel', 'K⁺ out', -1);
+  S('text', { class: 'big', x: 410, y: 182, 'text-anchor': 'end' }, `V = ${V.toFixed(1)} mV`);
+}
+
+document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+  const p = b.dataset.preset;
+  const pick = (v) => { protoSeg.node.querySelectorAll('button').forEach((x) => { if (x.textContent === { pulse: 'Pulse', pair: 'Two pulses', train: 'Train', step: 'Step' }[v]) x.click(); }); };
+  if (p === 'threshold') { pick('pulse'); ttx.set(0); tea.set(0); width.set(1); amp.set(Math.max(0, (thr || 6.9) - 0.3)); }
+  if (p === 'refractory') { pick('pair'); ttx.set(0); width.set(1); amp.set(15); gap.set(8); }
+  if (p === 'repetitive') { pick('step'); ttx.set(0); tea.set(0); amp.set(10); }
+  if (p === 'ttx') { ttx.set(0.8); }
+  run(true);
+}));
+
+run(true);
+</script>
+</body>
+</html>

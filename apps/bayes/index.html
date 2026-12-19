@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test Accuracy — why a positive result can be wrong</title>
+<meta name="description" content="Move prevalence, sensitivity and specificity and watch 1,000 people sort into true and false test results.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .hero-num { display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  .hero-num .big { font-family: var(--mono); font-size: clamp(48px, 7vw, 84px); letter-spacing:-0.04em; line-height:1; }
+  .hero-num .say { color: var(--text-secondary); max-width: 36ch; }
+  #people { width:100%; display:block; }
+  #people circle { transition: cx .7s cubic-bezier(.3,.7,.2,1), cy .7s cubic-bezier(.3,.7,.2,1), fill .3s; }
+  .tree text { font-family: var(--sans); font-size: 12px; fill: var(--text-secondary); }
+  .tree .n { font-family: var(--mono); font-size: 14px; fill: var(--text-primary); }
+  .tree path { fill:none; stroke: var(--line); stroke-width: 1.5; }
+  .tree rect { fill: var(--surface-2); stroke: var(--line-soft); }
+  .serial { margin-top:12px; }
+  @media (prefers-reduced-motion: reduce) { #people circle { transition: none; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Health &amp; epi · statistics</div>
+    <h1>Test Accuracy</h1>
+    <p class="lede">A test can be 99% accurate and still be wrong for most people who test positive. It depends on how common the disease is. Move the sliders and watch 1,000 people sort.</p>
+  </header>
+
+  <div class="split split-wide">
+    <aside class="panel sticky-side">
+      <header><h2>The test</h2></header>
+      <div id="ctrl"></div>
+      <header style="margin-top:16px"><h2>Illustrative scenarios</h2></header>
+      <div class="btn-row" id="presets"></div>
+      <p class="note">Scenarios are illustrative round numbers, not measurements of any real test.</p>
+    </aside>
+
+    <section class="grid">
+      <div class="panel">
+        <div class="hero-num">
+          <span class="big" id="ppv">—</span>
+          <span class="say" id="say">chance that a person who tests positive is actually sick</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>1,000 people</h2>
+          <span class="hint" style="margin-left:auto"></span>
+          <div id="arrange" style="margin-left:auto"></div>
+        </header>
+        <svg id="people" role="img" aria-label="Icon array of 1,000 people by test result"></svg>
+        <div class="legend" id="legend" style="margin-top:12px"></div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="panel">
+          <header><h2>Natural frequencies</h2></header>
+          <svg class="tree" id="tree" viewBox="0 0 420 230" style="width:100%;height:auto;aspect-ratio:420/230" role="img" aria-label="Frequency tree"></svg>
+        </div>
+        <div class="panel">
+          <header><h2>Test again?</h2><span class="hint">after k positives in a row</span></header>
+          <div class="serial" id="serial"></div>
+          <p class="note">Assumes the repeat test's errors are independent of the first. Real repeat tests often share the same false-positive cause, so treat this as the best case.</p>
+          <div id="m" style="margin-top:12px"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>PPV depends on prevalence</h2><span class="hint">same test, different populations</span></header>
+        <div id="curve"></div>
+        <div class="legend" id="curve-legend" style="margin-top:8px"></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>The maths</h2></header>
+        <div class="eq">PPV = sens·prev / (sens·prev + (1 − spec)·(1 − prev))
+NPV = spec·(1 − prev) / (spec·(1 − prev) + (1 − sens)·prev)
+LR+ = sens / (1 − spec)      post-test odds = pre-test odds × LR</div>
+        <p class="note"><strong>Why it matters.</strong> Screening a whole population means low prevalence, so even rare false positives outnumber true cases. That is why screening positives get a second, different confirmatory test.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">Lab · Test Accuracy · Bayes' theorem in natural frequencies (Gigerenzer &amp; Hoffrage, 1995).</footer>
+
+<script type="module">
+import { mountChrome, slider, segmented, stats } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, scaleLog, linePath, el, h, tooltip, hoverIndex, onResize, pct, spreadLabels } from '../../assets/viz.mjs';
+import { metrics, confusion, serial } from './bayes.mjs';
+
+mountChrome('Test Accuracy');
+
+const CAT = [
+  { k: 'tp', label: 'Sick, tested positive', c: 'var(--series-1)' },
+  { k: 'fp', label: 'Healthy, tested positive', c: 'var(--series-2)' },
+  { k: 'fn', label: 'Sick, tested negative', c: 'var(--series-3)' },
+  { k: 'tn', label: 'Healthy, tested negative', c: 'var(--surface-3)' },
+];
+document.getElementById('legend').append(...CAT.map((c) => h('span', {}, [h('i', { style: `background:${c.c}` }), c.label, h('b', { id: 'n-' + c.k, style: 'font-family:var(--mono);font-weight:500;margin-left:4px' })])));
+
+const prevSteps = [0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5];
+const ctrl = document.getElementById('ctrl');
+const prevIdx = slider(ctrl, { label: 'Prevalence (how common)', min: 0, max: prevSteps.length - 1, step: 1, value: 3, fmt: (i) => pct(prevSteps[i], prevSteps[i] < 0.01 ? 1 : 0), onInput: () => update() });
+const sens = slider(ctrl, { label: 'Sensitivity (finds the sick)', min: 0.5, max: 0.999, step: 0.001, value: 0.95, fmt: (v) => pct(v, 1), onInput: () => update() });
+const spec = slider(ctrl, { label: 'Specificity (clears the healthy)', min: 0.5, max: 0.999, step: 0.001, value: 0.95, fmt: (v) => pct(v, 1), onInput: () => update() });
+
+const PRESETS = [
+  ['Rare-disease screen', 0, 0.99, 0.99],
+  ['Symptomatic clinic', 10, 0.9, 0.9],
+  ['Mass rapid test', 4, 0.8, 0.98],
+  ['Coin-flip test', 13, 0.5, 0.5],
+];
+const pr = document.getElementById('presets');
+for (const [name, pi, se, sp] of PRESETS) pr.append(h('button', { class: 'btn', text: name, onclick: () => { prevIdx.set(pi); sens.set(se); spec.set(sp); update(); } }));
+
+let arrangement = 'scatter';
+segmented(document.getElementById('arrange'), [['scatter', 'Mixed'], ['grouped', 'Grouped']], 'scatter', (v) => { arrangement = v; update(); });
+
+const serialBox = stats(document.getElementById('serial'), [
+  { key: 'k1', label: '1 positive' }, { key: 'k2', label: '2 positives' }, { key: 'k3', label: '3 positives' },
+]);
+const mBox = stats(document.getElementById('m'), [
+  { key: 'npv', label: 'NPV (negative is right)' }, { key: 'lrp', label: 'LR+' }, { key: 'lrn', label: 'LR−' }, { key: 'acc', label: 'Accuracy' },
+]);
+
+const peopleSvg = document.getElementById('people');
+const N = 1000, COLS = 50, ROWS = 20;
+let circles = [], peopleW = 800, curveW = 700;
+const tip = tooltip();
+// Fixed random order so a person keeps their spot as sliders move.
+const key = (i) => { const v = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); };
+const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => key(a) - key(b));
+function buildPeople() {
+  const cell = peopleW / COLS;
+  peopleSvg.setAttribute('viewBox', `0 0 ${peopleW} ${ROWS * cell + 40}`);
+  peopleSvg.style.height = (ROWS * cell + 40) + 'px';
+  peopleSvg.replaceChildren();
+  circles = [];
+  for (let i = 0; i < N; i++) {
+    const c = el('circle', { r: cell * 0.36, cx: 0, cy: 0 });
+    peopleSvg.append(c); circles.push(c);
+  }
+}
+onResize(peopleSvg.parentElement, (w) => { peopleW = w - 36; buildPeople(); update(); });
+
+onResize(document.getElementById('curve'), (w) => { curveW = w; update(); });
+
+function update() {
+  if (!circles.length) return;
+  const p = prevSteps[prevIdx()], se = sens(), sp = spec();
+  const m = metrics(p, se, sp);
+  const c = confusion(p, se, sp, N);
+  const ppvTxt = pct(m.ppv, m.ppv < 0.1 ? 1 : 0);
+  document.getElementById('ppv').textContent = ppvTxt;
+  document.getElementById('ppv').style.color = m.ppv < 0.5 ? 'var(--series-2)' : 'var(--series-1)';
+  document.getElementById('say').textContent = `chance that someone who tests positive is actually sick — ${c.tp} of ${c.tp + c.fp} positives here.`;
+  for (const k of ['tp', 'fp', 'fn', 'tn']) document.getElementById('n-' + k).textContent = c[k];
+
+  // labels per person: assign categories over the fixed order
+  const cats = [];
+  for (const cat of CAT) for (let i = 0; i < c[cat.k]; i++) cats.push(cat);
+  const cell = peopleW / COLS;
+  const yOff = 30;
+  if (arrangement === 'scatter') {
+    const perm = order;
+    for (let i = 0; i < N; i++) {
+      const slot = perm[i];
+      circles[i].setAttribute('cx', (slot % COLS + 0.5) * cell);
+      circles[i].setAttribute('cy', yOff + (Math.floor(slot / COLS) + 0.5) * cell);
+      circles[i].setAttribute('fill', cats[i].c);
+    }
+    drawGroupLabels([]);
+  } else {
+    // positives on the left block, negatives on the right, filled column-major
+    const posCols = Math.max(1, Math.ceil((c.tp + c.fp) / ROWS));
+    let i = 0;
+    const place = (count, startCol, fill) => {
+      for (let k = 0; k < count; k++, i++) {
+        const col = startCol + Math.floor(k / ROWS), row = k % ROWS;
+        circles[i].setAttribute('cx', (col + 0.5) * cell);
+        circles[i].setAttribute('cy', yOff + (row + 0.5) * cell);
+        circles[i].setAttribute('fill', fill);
+      }
+    };
+    place(c.tp, 0, CAT[0].c);
+    const fpStart = c.tp; // continue in same block
+    for (let k = 0; k < c.fp; k++, i++) {
+      const idx = fpStart + k, col = Math.floor(idx / ROWS), row = idx % ROWS;
+      circles[i].setAttribute('cx', (col + 0.5) * cell);
+      circles[i].setAttribute('cy', yOff + (row + 0.5) * cell);
+      circles[i].setAttribute('fill', CAT[1].c);
+    }
+    const negStart = posCols + 1;
+    for (let k = 0; k < c.fn + c.tn; k++, i++) {
+      const col = negStart + Math.floor(k / ROWS), row = k % ROWS;
+      circles[i].setAttribute('cx', (col + 0.5) * cell);
+      circles[i].setAttribute('cy', yOff + (row + 0.5) * cell);
+      circles[i].setAttribute('fill', k < c.fn ? CAT[2].c : CAT[3].c);
+    }
+    drawGroupLabels([[0, `Tested positive · ${c.tp + c.fp}`], [negStart * cell, `Tested negative · ${c.fn + c.tn}`]]);
+  }
+
+  drawTree(c);
+  serialBox.set('k1', pct(serial(p, se, sp, 1), 1));
+  serialBox.set('k2', pct(serial(p, se, sp, 2), 1));
+  serialBox.set('k3', pct(serial(p, se, sp, 3), 1));
+  mBox.set('npv', pct(m.npv, 2));
+  mBox.set('lrp', Number.isFinite(m.lrPos) ? m.lrPos.toFixed(1) : '∞');
+  mBox.set('lrn', m.lrNeg.toFixed(3));
+  mBox.set('acc', pct(m.accuracy, 1));
+  drawCurve(p, se, sp);
+}
+
+function drawGroupLabels(list) {
+  peopleSvg.querySelectorAll('text').forEach((t) => t.remove());
+  for (const [x, t] of list) peopleSvg.append(el('text', { x, y: 16, class: 'mark-label', fill: 'var(--text-secondary)', style: 'font-size:12px' }, t));
+}
+
+function drawTree(c) {
+  const svg = document.getElementById('tree');
+  svg.replaceChildren();
+  const node = (x, y, n, label, color) => {
+    svg.append(el('rect', { x: x - 48, y: y - 22, width: 96, height: 44, rx: 8 }));
+    if (color) svg.append(el('rect', { x: x - 48, y: y - 22, width: 4, height: 44, rx: 2, fill: color, stroke: 'none' }));
+    svg.append(el('text', { class: 'n', x, y: y + 1, 'text-anchor': 'middle' }, String(n)));
+    svg.append(el('text', { x, y: y + 16, 'text-anchor': 'middle', style: 'font-size:10.5px' }, label));
+  };
+  const link = (x1, y1, x2, y2) => svg.append(el('path', { d: `M${x1} ${y1 + 22}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2 - 22}` }));
+  link(210, 30, 110, 110); link(210, 30, 310, 110);
+  link(110, 110, 55, 195); link(110, 110, 160, 195); link(310, 110, 260, 195); link(310, 110, 365, 195);
+  node(210, 30, 1000, 'people');
+  node(110, 110, c.tp + c.fn, 'sick');
+  node(310, 110, c.fp + c.tn, 'healthy');
+  node(55, 195, c.tp, 'test +', CAT[0].c);
+  node(160, 195, c.fn, 'test −', CAT[2].c);
+  node(260, 195, c.fp, 'test +', CAT[1].c);
+  node(365, 195, c.tn, 'test −', 'var(--text-faint)');
+}
+
+function drawCurve(p, se, sp) {
+  const { svg, plot } = newChart(curveW, 240, { t: 12, r: 70, b: 34, l: 44 });
+  const x = scaleLog(0.001, 0.5, plot.x0, plot.x1);
+  const y = scaleLinear(0, 1, plot.y1, plot.y0);
+  drawAxes(svg, plot, x, y, { xTicks: [0.001, 0.003, 0.01, 0.03, 0.1, 0.3], xFmt: (v) => pct(v, v < 0.01 ? 1 : 0), yFmt: (v) => Math.round(v * 100) + '%', xTitle: 'prevalence (log scale)' });
+  const xs = []; for (let i = 0; i <= 120; i++) xs.push(0.001 * (500 ** (i / 120)));
+  const ppv = xs.map((v) => metrics(v, se, sp).ppv), npv = xs.map((v) => metrics(v, se, sp).npv);
+  svg.append(el('path', { class: 'series', d: linePath(xs.map((v, i) => [x(v), y(ppv[i])])), stroke: 'var(--series-1)' }));
+  svg.append(el('path', { class: 'series', d: linePath(xs.map((v, i) => [x(v), y(npv[i])])), stroke: 'var(--series-2)' }));
+  for (const l of spreadLabels([{ t: 'PPV', y: y(ppv.at(-1)) }, { t: 'NPV', y: y(npv.at(-1)) }], 14, plot.y0, plot.y1)) {
+    svg.append(el('text', { class: 'mark-label', x: plot.x1 + 6, y: l.y + 4 }, l.t));
+  }
+  svg.append(el('line', { x1: x(p), x2: x(p), y1: plot.y0, y2: plot.y1, stroke: 'var(--text-faint)', 'stroke-dasharray': '3 3' }));
+  const mp = metrics(p, se, sp);
+  svg.append(el('circle', { cx: x(p), cy: y(mp.ppv), r: 5, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  svg.append(el('circle', { cx: x(p), cy: y(mp.npv), r: 5, fill: 'var(--series-2)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  const ix = scaleLinear(0, xs.length - 1, plot.x0, plot.x1);
+  hoverIndex(svg, plot, ix, xs.length, (i, ev) => {
+    if (i == null) return tip.hide();
+    tip.show(ev.clientX, ev.clientY - 8, `Prevalence ${pct(xs[i], 2)}`, [
+      { label: 'PPV', value: pct(ppv[i], 1), color: 'var(--series-1)' },
+      { label: 'NPV', value: pct(npv[i], 2), color: 'var(--series-2)' },
+    ]);
+  });
+  document.getElementById('curve').replaceChildren(svg);
+}
+</script>
+</body>
+</html>

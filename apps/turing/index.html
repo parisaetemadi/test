@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turing Patterns — Gray–Scott reaction–diffusion you can paint</title>
+<meta name="description" content="Two chemicals, one rule, endless forms. A Gray–Scott reaction–diffusion system that grows coral, spots, stripes and dividing cells as you paint.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .stage { position: relative; }
+  #rd { width: 100%; aspect-ratio: 1 / 1; display: block; border-radius: var(--radius-sm); cursor: crosshair; image-rendering: auto; touch-action: none; }
+  .presets { display:flex; flex-wrap:wrap; gap:6px; }
+  #map { width: 100%; display: block; cursor: pointer; }
+  .hint-over { position:absolute; left:12px; bottom:12px; font-size:12px; color:#fff; background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 999px; pointer-events:none; transition: opacity .6s; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Math &amp; art · morphogenesis</div>
+    <h1>Turing Patterns</h1>
+    <p class="lede">In 1952 Alan Turing proposed that two chemicals reacting and spreading could paint a leopard's spots. Here are two of them. Drag on the canvas to add some, then pick a different recipe.</p>
+  </header>
+
+  <div class="split split-wide" style="grid-template-columns: minmax(0,1fr) 340px">
+    <section class="panel">
+      <div class="stage">
+        <canvas id="rd" aria-label="Reaction–diffusion simulation you can paint on"></canvas>
+        <div class="hint-over" id="hint">drag to paint</div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn primary" id="play">❚❚ Pause</button>
+        <button class="btn" id="clear">Clear</button>
+        <button class="btn" id="seed">Scatter seeds</button>
+        <button class="btn" id="save">Save PNG</button>
+      </div>
+    </section>
+
+    <aside class="grid">
+      <div class="panel">
+        <header><h2>Recipe</h2></header>
+        <div class="presets" id="presets"></div>
+        <div id="c-rd" style="margin-top:14px"></div>
+      </div>
+      <div class="panel">
+        <header><h2>Pearson's map</h2><span class="hint">click anywhere</span></header>
+        <svg id="map" viewBox="0 0 300 220" role="img" aria-label="Feed rate versus kill rate parameter map"></svg>
+        <p class="note">Each point (F, k) is a different world. Pearson (1993) catalogued them; the presets sit where his classes live.</p>
+      </div>
+      <div class="panel">
+        <header><h2>Look</h2></header>
+        <div id="palette" style="margin-bottom:12px"></div>
+        <div id="c-look"></div>
+      </div>
+      <div class="panel">
+        <header><h2>The rule</h2></header>
+        <div class="eq">∂u/∂t = Dᵤ∇²u − uv² + F(1 − u)
+∂v/∂t = Dᵥ∇²v + uv² − (F + k)v
+Dᵤ = 1.0   Dᵥ = 0.5   dt = 1</div>
+        <p class="note">u is fed in; v eats u and is slowly removed. Because u spreads twice as fast as v, small bumps of v can grow but not merge — that is Turing's instability.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<footer class="foot">Lab · Turing Patterns · Gray–Scott model (Gray &amp; Scott 1984; Pearson 1993).</footer>
+
+<script type="module">
+import { mountChrome, slider, segmented, cssVar } from '../../assets/lab.mjs';
+import { el, h } from '../../assets/viz.mjs';
+import { createGrid, step, paint, PRESETS } from './turing.mjs';
+
+mountChrome('Turing Patterns');
+
+const N = 256;
+let g = createGrid(N, N);
+const canvas = document.getElementById('rd');
+canvas.width = N; canvas.height = N;
+const ctx = canvas.getContext('2d');
+const img = ctx.createImageData(N, N);
+
+let F = PRESETS.Coral[0], K = PRESETS.Coral[1], running = true;
+const rc = document.getElementById('c-rd');
+const fS = slider(rc, { label: 'Feed rate F', min: 0.005, max: 0.1, step: 0.0005, value: F, fmt: (v) => v.toFixed(4), onInput: (v) => { F = v; drawMap(); } });
+const kS = slider(rc, { label: 'Kill rate k', min: 0.04, max: 0.075, step: 0.0005, value: K, fmt: (v) => v.toFixed(4), onInput: (v) => { K = v; drawMap(); } });
+const look = document.getElementById('c-look');
+const speed = slider(look, { label: 'Steps per frame', min: 1, max: 40, step: 1, value: 14 });
+const brush = slider(look, { label: 'Brush size', min: 2, max: 24, step: 1, value: 7 });
+
+const PALETTES = {
+  ink: [[14, 14, 14], [27, 100, 190], [157, 200, 247], [255, 255, 255]],
+  ember: [[14, 14, 14], [120, 40, 10], [231, 102, 36], [255, 236, 200]],
+  paper: [[246, 246, 244], [140, 140, 140], [40, 40, 40], [10, 10, 10]],
+  sea: [[8, 20, 28], [0, 110, 100], [0, 168, 136], [220, 255, 240]],
+};
+let pal = 'ink';
+segmented(document.getElementById('palette'), [['ink', 'Ink'], ['ember', 'Ember'], ['sea', 'Sea'], ['paper', 'Paper']], pal, (v) => { pal = v; buildLUT(); });
+let lut = new Uint8ClampedArray(256 * 3);
+function buildLUT() {
+  const stops = PALETTES[pal];
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255 * (stops.length - 1), a = Math.floor(t), b = Math.min(stops.length - 1, a + 1), f = t - a;
+    for (let c = 0; c < 3; c++) lut[i * 3 + c] = stops[a][c] + (stops[b][c] - stops[a][c]) * f;
+  }
+}
+buildLUT();
+
+const pr = document.getElementById('presets');
+for (const [name, [f, k]] of Object.entries(PRESETS)) pr.append(h('button', { class: 'chip', text: name, onclick: () => { F = f; K = k; fS.set(f); kS.set(k); drawMap(); } }));
+
+function scatter(n = 14) {
+  for (let i = 0; i < n; i++) paint(g, Math.floor(Math.random() * N), Math.floor(Math.random() * N), 3 + Math.floor(Math.random() * 5));
+}
+scatter();
+
+function render() {
+  const d = img.data, v = g.v;
+  for (let i = 0; i < N * N; i++) {
+    const t = Math.max(0, Math.min(255, (v[i] * 3.2 * 255) | 0)) * 3;
+    d[i * 4] = lut[t]; d[i * 4 + 1] = lut[t + 1]; d[i * 4 + 2] = lut[t + 2]; d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+let drawing = false;
+const toGrid = (ev) => { const b = canvas.getBoundingClientRect(); return [Math.floor(((ev.clientX - b.left) / b.width) * N), Math.floor(((ev.clientY - b.top) / b.height) * N)]; };
+canvas.addEventListener('pointerdown', (ev) => { drawing = true; canvas.setPointerCapture(ev.pointerId); const [x, y] = toGrid(ev); paint(g, x, y, brush()); document.getElementById('hint').style.opacity = 0; });
+canvas.addEventListener('pointermove', (ev) => { if (!drawing) return; const [x, y] = toGrid(ev); paint(g, x, y, brush(), 0.5); });
+canvas.addEventListener('pointerup', () => { drawing = false; });
+
+const playBtn = document.getElementById('play');
+playBtn.addEventListener('click', () => { running = !running; playBtn.textContent = running ? '❚❚ Pause' : '▶ Play'; });
+document.getElementById('clear').addEventListener('click', () => { g = createGrid(N, N); });
+document.getElementById('seed').addEventListener('click', () => scatter());
+document.getElementById('save').addEventListener('click', () => {
+  const a = document.createElement('a'); a.download = `turing-F${F.toFixed(4)}-k${K.toFixed(4)}.png`; a.href = canvas.toDataURL('image/png'); a.click();
+});
+
+// Parameter map
+const MAP = { f0: 0.005, f1: 0.1, k0: 0.04, k1: 0.075, x0: 34, x1: 290, y0: 10, y1: 186 };
+const mx = (k) => MAP.x0 + ((k - MAP.k0) / (MAP.k1 - MAP.k0)) * (MAP.x1 - MAP.x0);
+const my = (f) => MAP.y1 - ((f - MAP.f0) / (MAP.f1 - MAP.f0)) * (MAP.y1 - MAP.y0);
+const map = document.getElementById('map');
+function drawMap() {
+  map.replaceChildren();
+  map.append(el('rect', { x: MAP.x0, y: MAP.y0, width: MAP.x1 - MAP.x0, height: MAP.y1 - MAP.y0, fill: 'var(--surface-2)', stroke: 'var(--line-soft)' }));
+  for (const k of [0.045, 0.055, 0.065]) map.append(el('text', { class: 'tick', x: mx(k), y: MAP.y1 + 14, 'text-anchor': 'middle', fill: 'var(--text-faint)', style: 'font-size:10px;font-family:var(--mono)' }, k.toFixed(3)));
+  for (const f of [0.02, 0.05, 0.08]) map.append(el('text', { x: MAP.x0 - 4, y: my(f) + 3, 'text-anchor': 'end', fill: 'var(--text-faint)', style: 'font-size:10px;font-family:var(--mono)' }, f.toFixed(2)));
+  map.append(el('text', { x: (MAP.x0 + MAP.x1) / 2, y: 214, 'text-anchor': 'middle', fill: 'var(--text-faint)', style: 'font-size:11px' }, 'kill rate k →'));
+  map.append(el('text', { x: 8, y: MAP.y0 + 6, fill: 'var(--text-faint)', style: 'font-size:11px' }, 'F'));
+  for (const [name, [f, k]] of Object.entries(PRESETS)) {
+    map.append(el('circle', { cx: mx(k), cy: my(f), r: 3.5, fill: 'var(--text-secondary)' }));
+    map.append(el('text', { x: mx(k) + 6, y: my(f) + 3.5, fill: 'var(--text-secondary)', style: 'font-size:10.5px' }, name));
+  }
+  map.append(el('circle', { cx: mx(K), cy: my(F), r: 7, fill: 'none', stroke: 'var(--series-1)', 'stroke-width': 2.5 }));
+  map.append(el('circle', { cx: mx(K), cy: my(F), r: 2.5, fill: 'var(--series-1)' }));
+}
+map.addEventListener('click', (ev) => {
+  const b = map.getBoundingClientRect();
+  const px = ((ev.clientX - b.left) / b.width) * 300, py = ((ev.clientY - b.top) / b.height) * 220;
+  K = Math.min(MAP.k1, Math.max(MAP.k0, MAP.k0 + ((px - MAP.x0) / (MAP.x1 - MAP.x0)) * (MAP.k1 - MAP.k0)));
+  F = Math.min(MAP.f1, Math.max(MAP.f0, MAP.f0 + ((MAP.y1 - py) / (MAP.y1 - MAP.y0)) * (MAP.f1 - MAP.f0)));
+  fS.set(+F.toFixed(4)); kS.set(+K.toFixed(4)); drawMap();
+});
+drawMap();
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function frame() {
+  if (running) step(g, F, K, reduce ? 2 : speed());
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

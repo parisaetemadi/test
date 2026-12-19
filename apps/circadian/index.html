@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circadian Light — what your evening light tells your body clock</title>
+<meta name="description" content="A melanopic-light model of your day: how colour temperature and brightness change the signal your body clock receives, checked against published recommendations.">
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+  .glow { height: 120px; border-radius: var(--radius-sm); position: relative; overflow: hidden; border: 1px solid var(--line-soft); }
+  .glow .lbl { position:absolute; left:12px; bottom:10px; font-family: var(--mono); font-size: 12px; color: #111; background: rgba(255,255,255,.6); padding: 2px 8px; border-radius: 6px; }
+  .meter { position: relative; height: 34px; margin-top: 8px; }
+  .meter .track { position:absolute; left:0; right:0; top: 12px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--surface-3), var(--seq-300)); }
+  .meter .mark { position:absolute; top: 6px; width: 2px; height: 22px; background: var(--text-primary); }
+  .meter .pin { position:absolute; top: 4px; width: 14px; height: 26px; border-radius: 7px; transform: translateX(-50%); border: 2px solid var(--surface-1); transition: left .25s; }
+  .meter-labels { position: relative; height: 16px; font-family: var(--mono); font-size: 10.5px; color: var(--text-faint); }
+  .meter-labels span { position: absolute; transform: translateX(-50%); }
+  .seg-list { display:grid; gap:8px; }
+  .seg-row { display:grid; grid-template-columns: 1.4fr .8fr .8fr .9fr .9fr 28px; gap:6px; align-items:center; }
+  .seg-row input, .seg-row select { padding: 6px 7px; font-size: 12.5px; }
+  .seg-head { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .05em; }
+  .x { background:none; border:0; color: var(--text-faint); cursor:pointer; font-size:16px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="lab-head">
+    <div class="eyebrow">Brain · sleep science</div>
+    <h1>Circadian Light</h1>
+    <p class="lede">Your body clock doesn't measure brightness — it measures a specific blue-cyan band through melanopsin cells in the eye. Here's how much of that signal each light sends.</p>
+  </header>
+
+  <div class="grid cols-2">
+    <div class="panel">
+      <header><h2>Your screen tonight</h2></header>
+      <div id="c-screen"></div>
+      <div class="glow" id="glow"><span class="lbl" id="glow-lbl"></span></div>
+      <div style="margin-top:16px" id="stats"></div>
+      <div class="meter" id="meter"><div class="track"></div></div>
+      <div class="meter-labels" id="meter-labels"></div>
+      <p class="note" id="verdict"></p>
+    </div>
+    <div class="panel">
+      <header><h2>Spectrum</h2><span class="hint">blackbody at this colour temperature</span></header>
+      <div id="spec"></div>
+      <div class="legend" id="spec-legend" style="margin-top:8px"></div>
+      <header style="margin-top:18px"><h2>Melanopic signal per lux</h2></header>
+      <div id="ratio"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <header><h2>Your day in light</h2><span class="hint">melanopic EDI, log scale · shaded = target zone</span></header>
+    <div class="btn-row" id="presets" style="margin-bottom:12px"></div>
+    <div id="day"></div>
+    <div id="comp" style="margin-top:14px"></div>
+    <details class="table-view" open style="margin-top:16px">
+      <summary>Edit the day</summary>
+      <div style="margin-top:12px" class="grid cols-2">
+        <div id="c-sleep"></div>
+        <div></div>
+      </div>
+      <div class="seg-list" id="segs" style="margin-top:8px"></div>
+      <button class="btn" id="add" style="margin-top:10px">+ Add a period</button>
+    </details>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <header><h2>The model</h2></header>
+    <div class="eq">melanopic EDI (lux) = photopic illuminance (lux) × melanopic ratio(spectrum)
+ratio = ∫ S(λ)·mel(λ) dλ / ∫ S(λ)·V(λ) dλ   normalised to a 6500 K blackbody
+targets (Brown et al., PLOS Biol 2022): day ≥ 250 · last 3 h before bed ≤ 10 · sleep ≤ 1</div>
+    <p class="note"><strong>Limits.</strong> Real screens and LEDs aren't blackbodies — they have spiky spectra — and the melanopic curve here is a smooth stand-in for CIE S 026, so treat values as ±15%. People also differ a lot in how strongly light affects them. Typical lux values in the presets are rough planning numbers, not measurements.</p>
+  </div>
+</main>
+<footer class="foot">Lab · Circadian Light · melanopic EDI model with Brown et al. (2022) recommendations.</footer>
+
+<script type="module">
+import { mountChrome, slider, stats } from '../../assets/lab.mjs';
+import { newChart, drawAxes, scaleLinear, scaleLog, linePath, areaPath, el, h, tooltip, hoverIndex, onResize, pct, fmt } from '../../assets/viz.mjs';
+import { melRatio, mEDI, spectrum, nmToRgb, V, MEL, dayProfile, compliance, windowOf, REC } from './circadian.mjs';
+
+mountChrome('Circadian Light');
+
+function kelvinToRgb(T) {
+  const t = T / 100;
+  let r, g, b;
+  if (t <= 66) { r = 255; g = 99.4708025861 * Math.log(t) - 161.1195681661; b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307; }
+  else { r = 329.698727446 * (t - 60) ** -0.1332047592; g = 288.1221695283 * (t - 60) ** -0.0755148492; b = 255; }
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return `rgb(${c(r)},${c(g)},${c(b)})`;
+}
+
+const cs = document.getElementById('c-screen');
+const cct = slider(cs, { label: 'Colour temperature', min: 1900, max: 6500, step: 50, value: 6500, fmt: (v) => v + ' K', sub: 'Night modes usually go to ~2700–3400 K', onInput: () => drawScreen() });
+const luxPow = slider(cs, { label: 'Light reaching your eyes', min: 0, max: 3, step: 0.01, value: Math.log10(40), fmt: (v) => Math.round(10 ** v) + ' lux', sub: 'Phone at arm\'s length in a dark room: very roughly 10–50 lux', onInput: () => drawScreen() });
+
+const st = stats(document.getElementById('stats'), [
+  { key: 'ratio', label: 'Melanopic ratio' },
+  { key: 'medi', label: 'Melanopic EDI', unit: 'lux' },
+  { key: 'x', label: 'vs. evening limit' },
+]);
+document.getElementById('spec-legend').append(
+  h('span', {}, [h('i', { style: 'background:var(--text-primary)' }), 'V(λ) — what looks bright']),
+  h('span', {}, [h('i', { style: 'background:var(--series-1)' }), 'melanopsin — what the clock sees']),
+);
+
+const W = {};
+for (const id of ['spec', 'ratio', 'day']) onResize(document.getElementById(id), (w) => { W[id] = w; id === 'day' ? drawDay() : drawScreen(); });
+const tip = tooltip();
+
+function drawScreen() {
+  const T = cct(), lux = 10 ** luxPow(), r = melRatio(T), m = mEDI(lux, T);
+  const glow = document.getElementById('glow');
+  glow.style.background = `radial-gradient(circle at 30% 40%, ${kelvinToRgb(T)}, color-mix(in srgb, ${kelvinToRgb(T)} ${Math.round(20 + 40 * luxPow() / 3)}%, var(--surface-0)))`;
+  document.getElementById('glow-lbl').textContent = `${T} K`;
+  st.set('ratio', r.toFixed(2));
+  st.set('medi', m < 10 ? m.toFixed(1) : Math.round(m).toString());
+  const x = m / REC.evening;
+  st.set('x', x >= 1 ? `${x.toFixed(1)}× over` : `${(1 / x).toFixed(1)}× under`, x >= 1 ? 'var(--series-2)' : 'var(--good)');
+  document.getElementById('verdict').innerHTML = x >= 1
+    ? `<strong>Above the evening target.</strong> To get under 10 lux, dim to ${Math.round(10 / r)} lux at this colour, or warm it up.`
+    : `<strong>Within the evening target</strong> of ≤ 10 melanopic lux.`;
+  const meter = document.getElementById('meter');
+  meter.querySelectorAll('.pin,.mark').forEach((n) => n.remove());
+  const pos = (v) => (Math.log10(Math.max(0.1, Math.min(1000, v))) + 1) / 4 * 100;
+  meter.append(h('span', { class: 'mark', style: `left:${pos(REC.evening)}%` }));
+  meter.append(h('span', { class: 'pin', style: `left:${pos(m)}%;background:${x >= 1 ? 'var(--series-2)' : 'var(--good)'}` }));
+  const ml = document.getElementById('meter-labels');
+  ml.replaceChildren(...[0.1, 1, 10, 100, 1000].map((v) => h('span', { style: `left:${pos(v)}%`, text: v === 10 ? '10 ← evening limit' : String(v) })));
+
+  // spectrum
+  const w = W.spec || 400;
+  const { svg, plot } = newChart(w, 190, { t: 10, r: 12, b: 30, l: 12 });
+  const xs = scaleLinear(380, 780, plot.x0, plot.x1), ys = scaleLinear(0, 1.05, plot.y1, plot.y0);
+  drawAxes(svg, plot, xs, ys, { yTicks: [], xTicks: [400, 450, 500, 550, 600, 650, 700, 750], xTitle: 'wavelength (nm)' });
+  const sp = spectrum(T);
+  const defs = el('defs'); const grad = el('linearGradient', { id: 'rainbow', x1: '0', x2: '1', y1: '0', y2: '0' });
+  for (let nm = 380; nm <= 780; nm += 20) grad.append(el('stop', { offset: ((nm - 380) / 400).toFixed(3), 'stop-color': nmToRgb(nm) }));
+  defs.append(grad); svg.append(defs);
+  svg.append(el('path', { d: areaPath(sp.map((p) => [xs(p.nm), ys(p.b)]), plot.y1), fill: 'url(#rainbow)', opacity: 0.75 }));
+  const lines = []; for (let nm = 380; nm <= 780; nm += 4) lines.push(nm);
+  svg.append(el('path', { class: 'series', d: linePath(lines.map((nm) => [xs(nm), ys(V(nm))])), stroke: 'var(--text-primary)', 'stroke-dasharray': '4 3' }));
+  svg.append(el('path', { class: 'series', d: linePath(lines.map((nm) => [xs(nm), ys(MEL(nm))])), stroke: 'var(--series-1)', 'stroke-width': 2.5 }));
+  document.getElementById('spec').replaceChildren(svg);
+
+  // ratio curve
+  const w2 = W.ratio || 400;
+  const c2 = newChart(w2, 170, { t: 10, r: 14, b: 30, l: 36 });
+  const xk = scaleLinear(1900, 6500, c2.plot.x0, c2.plot.x1), yk = scaleLinear(0, 1.1, c2.plot.y1, c2.plot.y0);
+  drawAxes(c2.svg, c2.plot, xk, yk, { xTicks: [2000, 3000, 4000, 5000, 6000], xFmt: (v) => v / 1000 + 'k K', yTicks: [0, 0.5, 1] });
+  const ks = []; for (let k = 1900; k <= 6500; k += 50) ks.push(k);
+  c2.svg.append(el('path', { class: 'series', d: linePath(ks.map((k) => [xk(k), yk(melRatio(k))])), stroke: 'var(--series-1)' }));
+  const refs = [[1900, 'candle'], [2700, 'warm bulb'], [4000, 'neutral LED'], [6500, 'daylight-ish']];
+  for (const [k, n] of refs) {
+    c2.svg.append(el('circle', { cx: xk(k), cy: yk(melRatio(k)), r: 3, fill: 'var(--text-secondary)' }));
+    c2.svg.append(el('text', { class: 'tick', x: xk(k) + (k > 6000 ? -6 : 6), y: yk(melRatio(k)) - 7, 'text-anchor': k > 6000 ? 'end' : 'start' }, n));
+  }
+  c2.svg.append(el('circle', { cx: xk(T), cy: yk(r), r: 5.5, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
+  document.getElementById('ratio').replaceChildren(c2.svg);
+}
+
+// ---------- Day ----------
+const PRESETS = {
+  'Office worker': { wake: 7, bed: 23, segs: [
+    { from: 7, to: 8, lux: 150, cct: 3000, label: 'home, morning' }, { from: 8, to: 8.75, lux: 3000, cct: 6500, label: 'commute outside' },
+    { from: 8.75, to: 17, lux: 400, cct: 4000, label: 'office' }, { from: 12, to: 12.5, lux: 10000, cct: 6500, label: 'lunch walk' },
+    { from: 17, to: 17.75, lux: 1500, cct: 6000, label: 'commute' }, { from: 17.75, to: 22, lux: 150, cct: 3000, label: 'home lights' },
+    { from: 22, to: 23, lux: 40, cct: 6500, label: 'phone in bed' } ] },
+  'Good light hygiene': { wake: 7, bed: 23, segs: [
+    { from: 7, to: 7.5, lux: 5000, cct: 6500, label: 'morning outside' }, { from: 7.5, to: 17, lux: 600, cct: 5000, label: 'bright desk by window' },
+    { from: 12, to: 12.75, lux: 10000, cct: 6500, label: 'lunch outside' }, { from: 17, to: 20, lux: 120, cct: 3000, label: 'home lights' },
+    { from: 20, to: 23, lux: 25, cct: 2300, label: 'dim, warm lamps' } ] },
+  'Night shift': { wake: 15, bed: 8, segs: [
+    { from: 15, to: 19, lux: 200, cct: 3500, label: 'home' }, { from: 19, to: 7, lux: 500, cct: 4000, label: 'ward lights' },
+    { from: 7, to: 8, lux: 4000, cct: 6500, label: 'drive home, sunrise' } ] },
+};
+let day = structuredClone(PRESETS['Office worker']);
+const pr = document.getElementById('presets');
+for (const name of Object.keys(PRESETS)) pr.append(h('button', { class: 'btn', text: name, onclick: () => { day = structuredClone(PRESETS[name]); wakeS.set(day.wake); bedS.set(day.bed); renderSegs(); drawDay(); } }));
+const csl = document.getElementById('c-sleep');
+const hfmt = (v) => `${String(Math.floor(v)).padStart(2, '0')}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}`;
+const wakeS = slider(csl, { label: 'Wake up', min: 0, max: 23.75, step: 0.25, value: day.wake, fmt: hfmt, onInput: (v) => { day.wake = v; drawDay(); } });
+const bedS = slider(csl, { label: 'Go to sleep', min: 0, max: 23.75, step: 0.25, value: day.bed, fmt: hfmt, onInput: (v) => { day.bed = v; drawDay(); } });
+const comp = stats(document.getElementById('comp'), [
+  { key: 'day', label: `Daytime ≥ ${REC.day}` }, { key: 'evening', label: `Evening ≤ ${REC.evening}` }, { key: 'sleep', label: `Sleep ≤ ${REC.sleep}` },
+]);
+
+function renderSegs() {
+  const box = document.getElementById('segs');
+  box.replaceChildren(h('div', { class: 'seg-row seg-head' }, ['Period', 'From', 'To', 'Lux', 'Kelvin', ''].map((t) => h('span', { text: t }))));
+  day.segs.forEach((s, i) => {
+    const inp = (k, type = 'number', step = 'any') => {
+      const n = h('input', { type, value: s[k], step });
+      n.addEventListener('input', () => { s[k] = type === 'number' ? +n.value : n.value; drawDay(); });
+      return n;
+    };
+    box.append(h('div', { class: 'seg-row' }, [inp('label', 'text'), inp('from', 'number', '0.25'), inp('to', 'number', '0.25'), inp('lux'), inp('cct', 'number', '100'),
+      h('button', { class: 'x', text: '×', 'aria-label': 'Remove', onclick: () => { day.segs.splice(i, 1); renderSegs(); drawDay(); } })]));
+  });
+}
+document.getElementById('add').addEventListener('click', () => { day.segs.push({ from: 20, to: 21, lux: 100, cct: 3000, label: 'new' }); renderSegs(); drawDay(); });
+
+function drawDay() {
+  const prof = dayProfile(day.segs);
+  const w = W.day || 900;
+  const { svg, plot } = newChart(w, 280, { t: 14, r: 16, b: 34, l: 50 });
+  const x = scaleLinear(0, 24, plot.x0, plot.x1);
+  const y = scaleLog(0.1, 30000, plot.y1, plot.y0);
+  // target zones per quarter-hour
+  for (let q = 0; q < 96; q++) {
+    const hr = q / 4, win = windowOf(hr, day.wake, day.bed);
+    const [lo, hi] = win === 'day' ? [REC.day, 30000] : win === 'evening' ? [0.1, REC.evening] : [0.1, REC.sleep];
+    svg.append(el('rect', { x: x(hr), width: x(hr + 0.25) - x(hr) + 0.5, y: y(hi), height: y(lo) - y(hi), fill: win === 'sleep' ? 'var(--series-7)' : win === 'evening' ? 'var(--series-4)' : 'var(--series-3)', opacity: 0.1 }));
+  }
+  drawAxes(svg, plot, x, y, { xTicks: [0, 3, 6, 9, 12, 15, 18, 21, 24], xFmt: (v) => String(v).padStart(2, '0') + ':00', yTicks: [0.1, 1, 10, 100, 1000, 10000], yFmt: fmt, xTitle: 'time of day', yTitle: 'melanopic EDI (lux)' });
+  const pts = []; for (const p of prof) { pts.push([x(p.h), y(Math.max(0.1, p.medi))]); pts.push([x(p.h + 0.25), y(Math.max(0.1, p.medi))]); }
+  svg.append(el('path', { d: areaPath(pts, plot.y1), fill: 'var(--series-1)', opacity: 0.18 }));
+  svg.append(el('path', { class: 'series', d: linePath(pts), stroke: 'var(--series-1)' }));
+  hoverIndex(svg, plot, scaleLinear(0, 95, x(0.125), x(23.875)), 96, (i, ev) => {
+    if (i == null) return tip.hide();
+    const p = prof[i];
+    tip.show(ev.clientX, ev.clientY - 8, `${hfmt(p.h)} · ${p.label}`, [
+      { label: 'Light', value: `${p.lux} lux @ ${p.cct} K` }, { label: 'Melanopic EDI', value: fmt(p.medi), color: 'var(--series-1)' },
+      { label: 'Window', value: windowOf(p.h, day.wake, day.bed) },
+    ]);
+  });
+  document.getElementById('day').replaceChildren(svg);
+  const c = compliance(prof, day.wake, day.bed);
+  for (const k of ['day', 'evening', 'sleep']) comp.set(k, Number.isFinite(c[k]) ? pct(c[k], 0) + ' of the time' : '—', c[k] >= 0.8 ? 'var(--good)' : c[k] < 0.5 ? 'var(--series-2)' : '');
+}
+
+renderSegs();
+</script>
+</body>
+</html>
